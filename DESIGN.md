@@ -133,3 +133,7 @@ Cantos de 6 px em botões e campos, 10 px em painéis e diálogos, pílula no es
 - Faça: endereço de jogo em mono com botão Copiar.
 - Não faça: tema escuro neon, gradientes, cartões com sombra pesada, ícones decorativos.
 - Não faça: marcar a EULA pelo dono ou apagar sem confirmação escrita.
+
+## Dentro do servidor
+
+O caminho e o estado ficam acima da navegação local. A seção atual tem texto e sublinhado índigo. O console usa o fundo canvas e a fonte mono para horários e mensagens, com o comando abaixo. Se a pessoa subir para ler o histórico, a chegada de mensagens respeita a posição de leitura.

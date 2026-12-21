@@ -82,3 +82,59 @@
 .danger p {
   margin-top: var(--space-1);
 }
+
+.sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+.sections a {
+  padding: var(--space-2) 0;
+  color: var(--ink-2);
+  font-weight: 500;
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+.sections a:hover,
+.sections a[aria-current="page"] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.command input {
+  min-width: 0;
+  flex: 1;
+}
+.log {
+  height: clamp(200px, 38dvh, 480px);
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+}
+.log time {
+  color: var(--ink-2);
+  margin-right: var(--space-3);
+}
+@media (max-width: 760px) {
+  .join {
+    padding: var(--space-4);
+  }
+  .log {
+    padding: var(--space-2);
+  }
+}

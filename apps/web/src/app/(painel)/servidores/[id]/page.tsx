@@ -11,6 +11,7 @@ import { ApiError, api, type PowerAction } from "@/lib/api";
 import { memoria } from "@/lib/formato";
 import { useResource } from "@/lib/use-resource";
 import tela from "../../tela.module.css";
+import { Secoes } from "./secoes";
 import styles from "./servidor.module.css";
 
 const BUSY = new Set(["installing", "starting", "stopping"]);
@@ -103,6 +104,7 @@ export default function ServidorPage() {
         </p>
       )}
 
+      <Secoes id={id} />
       <section className={`panel ${styles.join}`} aria-labelledby="endereco">
         <div>
           <h2 id="endereco">Endereço para jogar</h2>
