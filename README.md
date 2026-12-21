@@ -56,6 +56,7 @@ O Compose só cria o que leva o prefixo da instância (`jamalia-` por padrão) e
 
 ```bash
 sed -i -e "s/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=jamalia-teste/" \
+  -e "s/^JAMALIA_WEB_PORT=.*/JAMALIA_WEB_PORT=8121/" \
   -e "s/^JAMALIA_API_PORT=.*/JAMALIA_API_PORT=8131/" -e "s/^JAMALIA_DB_PORT=.*/JAMALIA_DB_PORT=5441/" .env
 ```
 

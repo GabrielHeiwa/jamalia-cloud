@@ -9,12 +9,34 @@ const setupToken = process.env.JAMALIA_E2E_SETUP_TOKEN ?? "";
 test.describe.configure({ mode: "serial" });
 
 test("sem login, o painel manda para a tela de entrar", async ({ page }) => {
-  await page.goto("/maquinas");
+  const response = await page.goto("/maquinas");
   await expect(page).toHaveURL(/\/entrar$/);
+  // Cabeçalhos de segurança: o painel não abre dentro de outro site e só carrega o que é dele.
+  const headers = response?.headers() ?? {};
+  expect(headers["x-frame-options"]).toBe("DENY");
+  expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+});
+
+test("banco fora do ar: mostra o erro com tentar de novo, sem mandar para o login", async ({ page }) => {
+  const fora = { error: "banco_indisponivel", message: "O banco de dados está fora do ar. Tente de novo." };
+  await page.route("**/api/v1/auth/**", (route) => route.fulfill({ status: 503, json: fora }));
+  await page.goto("/servidores");
+  await expect(page.locator(".notice-error")).toContainText(fora.message);
+  await expect(page).toHaveURL(/\/servidores$/);
+
+  await page.goto("/entrar");
+  await expect(page.locator(".notice-error")).toContainText(fora.message);
+  await expect(page.getByRole("heading", { name: "Entrar no painel" })).toHaveCount(0);
+
+  await page.unroute("**/api/v1/auth/**");
+  await page.getByRole("button", { name: "Tentar de novo" }).click();
+  await expect(page.getByRole("heading", { name: "Crie a conta do dono" })).toBeVisible();
 });
 
 test("primeiro uso: cria a conta do dono e entra", async ({ page }) => {
-  test.skip(!setupToken, "defina JAMALIA_E2E_SETUP_TOKEN");
+  // Sem o código o teste falha com aviso, em vez de ser pulado em silêncio.
+  if (!setupToken) throw new Error("Defina JAMALIA_E2E_SETUP_TOKEN (o scripts/e2e-web.sh já define).");
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Crie a conta do dono" })).toBeVisible();
   await capturar(page, "01-criar-conta");
