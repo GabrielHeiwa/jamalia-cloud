@@ -7,7 +7,8 @@ const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("Defina DATABASE_URL (use scripts/ci-local.sh)");
 
 const { db, pool } = createDb(databaseUrl);
-const app = await buildApp({ config: loadConfig({ DATABASE_URL: databaseUrl, LOG_LEVEL: "silent" }), db });
+const env = { DATABASE_URL: databaseUrl, SETUP_TOKEN: "x".repeat(24), LOG_LEVEL: "silent" };
+const app = await buildApp({ config: loadConfig(env), db });
 
 beforeAll(async () => {
   await runMigrations(db);
