@@ -2,25 +2,44 @@
 
 import { CircleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { ErroAoCarregar } from "@/components/carregando";
 import { Logo } from "@/components/logo";
 import { ApiError, api } from "@/lib/api";
 import styles from "./entrar.module.css";
 
 type Mode = "checking" | "setup" | "login";
 
+const asApiError = (err: unknown) =>
+  err instanceof ApiError ? err : new ApiError(0, "erro_desconhecido", "Algo deu errado. Tente de novo.");
+
 export default function EntrarPage() {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("checking");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  const [offline, setOffline] = useState<ApiError>();
+
+  // 401 é o normal aqui (ainda sem sessão). Outro erro, como o banco fora (503), aparece com "Tentar de novo".
+  const verificar = useCallback(async () => {
+    setOffline(undefined);
+    setMode("checking");
+    try {
+      await api.me();
+      return router.replace("/servidores");
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401)) return setOffline(asApiError(err));
+    }
+    try {
+      setMode((await api.setupNeeded()) ? "setup" : "login");
+    } catch (err) {
+      setOffline(asApiError(err));
+    }
+  }, [router]);
 
   useEffect(() => {
-    api
-      .me()
-      .then(() => router.replace("/servidores"))
-      .catch(async () => setMode((await api.setupNeeded().catch(() => false)) ? "setup" : "login"));
-  }, [router]);
+    void verificar();
+  }, [verificar]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,8 +73,10 @@ export default function EntrarPage() {
         <Logo size={28} />
         <span>Jamalia Cloud</span>
       </div>
-      <section className={`panel ${styles.card}`} aria-busy={mode === "checking"}>
-        {mode === "checking" ? (
+      <section className={`panel ${styles.card}`} aria-busy={mode === "checking" && !offline}>
+        {offline ? (
+          <ErroAoCarregar error={offline} onRetry={() => void verificar()} />
+        ) : mode === "checking" ? (
           <div className={styles.loading}>
             <span className="skeleton" style={{ width: "60%" }} />
             <span className="skeleton" />

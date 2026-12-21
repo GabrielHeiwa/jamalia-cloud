@@ -3,9 +3,10 @@
 import { Gamepad2, Info, LogOut, Server } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { ErroAoCarregar } from "@/components/carregando";
 import { Logo } from "@/components/logo";
-import { api, SIMULADO, type User } from "@/lib/api";
+import { ApiError, api, SIMULADO, type User } from "@/lib/api";
 import styles from "./painel.module.css";
 
 const MENU = [
@@ -17,20 +18,36 @@ export default function PainelLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [user, setUser] = useState<User>();
+  const [bootError, setBootError] = useState<ApiError>();
 
-  useEffect(() => {
+  // Só a sessão vencida (401) leva ao login. Banco fora (503) ou rede caída mostram o erro com "Tentar de novo".
+  const carregarConta = useCallback(() => {
+    setBootError(undefined);
     api
       .me()
       .then(setUser)
-      .catch(() => router.replace("/entrar"));
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) return router.replace("/entrar");
+        setBootError(
+          err instanceof ApiError ? err : new ApiError(0, "erro_desconhecido", "Algo deu errado."),
+        );
+      });
   }, [router]);
+
+  useEffect(carregarConta, [carregarConta]);
 
   async function sair() {
     await api.logout().catch(() => undefined);
     router.replace("/entrar");
   }
 
-  if (!user) return <div className={styles.boot} aria-busy="true" />;
+  if (!user) {
+    return (
+      <div className={styles.boot} aria-busy={!bootError}>
+        {bootError && <ErroAoCarregar error={bootError} onRetry={carregarConta} />}
+      </div>
+    );
+  }
 
   return (
     <div className={styles.shell}>
