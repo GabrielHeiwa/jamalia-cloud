@@ -1,6 +1,7 @@
 import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { createDb, runMigrations } from "./db/client.js";
+import { startMachineMonitor } from "./machines/monitor.js";
 
 const config = loadConfig();
 const { db, pool } = createDb(config.databaseUrl);
@@ -11,8 +12,13 @@ pool.on("error", (error) =>
   app.log.warn({ err: error }, "conexão com o banco caiu; o pool reconecta sozinho"),
 );
 
+const stopMonitor = config.secretKey ? startMachineMonitor(db, config.secretKey, app.log) : () => {};
+if (!config.secretKey)
+  app.log.warn("SECRET_KEY não definida: cadastro e estado das máquinas ficam desligados");
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
+    stopMonitor();
     await app.close();
     await pool.end();
     process.exit(0);
