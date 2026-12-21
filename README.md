@@ -2,16 +2,16 @@
 
 Painel para gerenciar servidores de jogos, com revisões, ambientes, logs, editor de arquivos e monitoramento de longo prazo em um só lugar.
 
-**Situação:** etapa 1 em construção. Já sobem o banco e a API, com o login do dono.
+**Situação:** etapa 1 em construção. Já sobem o banco, a API com o login do dono e o painel web. Máquinas e servidores ainda são simulados no navegador, até a API ter essas rotas.
 
 ## Estrutura
 
 | Pasta | O que tem |
 |---|---|
 | `apps/api` | API em Node.js + TypeScript (Fastify, Drizzle e PostgreSQL) |
-| `apps/web` | Telas em Next.js (próximos PRs) |
+| `apps/web` | Painel em Next.js + TypeScript (telas da etapa 1) |
 | `docs` | Requisitos e documentação |
-| `scripts` | `ci-local.sh`, que roda formatação, tipos, build e testes |
+| `scripts` | `ci-local.sh` (formatação, tipos, build e testes) e `e2e-web.sh` (testes do painel no navegador) |
 
 ## Subir local no WSL
 
@@ -25,14 +25,20 @@ Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta
    sed -i "s/^JAMALIA_SETUP_TOKEN=.*/JAMALIA_SETUP_TOKEN=$(openssl rand -hex 24)/" .env
    ```
 
-2. Suba o banco e a API. As portas ficam no `.env` (API na 8130 e banco na 5440, só nesta máquina):
+2. Suba o banco, a API e o painel. As portas ficam no `.env` (painel na 8120, API na 8130 e banco na 5440, só nesta máquina):
 
    ```bash
    docker compose up -d --build
    curl http://localhost:8130/api/v1/health   # {"status":"ok"}
    ```
 
-3. Crie a conta do dono, uma única vez. O código de instalação está no `.env`:
+3. Abra http://localhost:8120 e crie a conta do dono, uma única vez. O código de instalação é o `JAMALIA_SETUP_TOKEN` do `.env`:
+
+   ```bash
+   grep ^JAMALIA_SETUP_TOKEN= .env | cut -d= -f2
+   ```
+
+   Sem o painel, dá para criar a conta pela API:
 
    ```bash
    TOKEN=$(grep ^JAMALIA_SETUP_TOKEN= .env | cut -d= -f2)
@@ -53,6 +59,16 @@ mise install          # Node e pnpm nas versões do mise.toml
 pnpm install
 ./scripts/ci-local.sh # sobe um PostgreSQL temporário, roda tudo e apaga só ele no final
 ```
+
+Painel com recarga automática, usando a API do Compose (ou outra, em `JAMALIA_API_URL`):
+
+```bash
+docker compose up -d postgres api
+pnpm --filter @jamalia/web dev        # http://localhost:8120
+./scripts/e2e-web.sh                  # depois de "pnpm build": testes do painel no navegador
+```
+
+O painel repassa `/api/v1/*` para a API: navegador e API ficam no mesmo endereço e o cookie de sessão funciona sem CORS. Com `JAMALIA_WEB_SIMULADO=false` no `.env` (ou `NEXT_PUBLIC_JAMALIA_SIMULADO=false` fora do Docker), máquinas e servidores passam a usar as rotas reais da API.
 
 Mudou o `apps/api/src/db/schema.ts`? Gere a migração com `pnpm --filter @jamalia/api db:generate`. A API aplica as migrações sozinha ao iniciar.
 

@@ -1,0 +1,128 @@
+import { expect, test } from "@playwright/test";
+import { capturar } from "./capturar";
+
+// Fluxo da etapa 1: criar a conta do dono, ver as máquinas, criar um servidor, ligar, desligar e apagar.
+// Login e conta usam a API real. Máquinas e servidores usam os dados simulados do navegador.
+const dono = { username: "dono", password: "uma-senha-bem-longa-2026" };
+const setupToken = process.env.JAMALIA_E2E_SETUP_TOKEN ?? "";
+
+test.describe.configure({ mode: "serial" });
+
+test("sem login, o painel manda para a tela de entrar", async ({ page }) => {
+  await page.goto("/maquinas");
+  await expect(page).toHaveURL(/\/entrar$/);
+});
+
+test("primeiro uso: cria a conta do dono e entra", async ({ page }) => {
+  test.skip(!setupToken, "defina JAMALIA_E2E_SETUP_TOKEN");
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Crie a conta do dono" })).toBeVisible();
+  await capturar(page, "01-criar-conta");
+
+  await page.getByLabel("Código de instalação").fill(setupToken);
+  await page.getByLabel("Usuário").fill(dono.username);
+  await page.getByLabel("Senha", { exact: true }).fill(dono.password);
+  await page.getByLabel("Repita a senha").fill("outra-senha-qualquer");
+  await page.getByRole("button", { name: "Criar conta e entrar" }).click();
+  await expect(page.locator(".notice-error")).toHaveText("As duas senhas não são iguais.");
+
+  await page.getByLabel("Repita a senha").fill(dono.password);
+  await page.getByRole("button", { name: "Criar conta e entrar" }).click();
+  await expect(page).toHaveURL(/\/servidores$/);
+  await expect(page.getByRole("heading", { name: "Nenhum servidor ainda" })).toBeVisible();
+  await expect(page.getByTestId("aviso-simulado")).toBeVisible();
+  await capturar(page, "03-servidores-vazio");
+});
+
+test("sair e entrar de novo com usuário e senha", async ({ page }) => {
+  await page.goto("/entrar");
+  await expect(page.getByRole("heading", { name: "Entrar no painel" })).toBeVisible();
+  await page.getByLabel("Usuário").fill(dono.username);
+  await page.getByLabel("Senha").fill("senha-errada-123456");
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.locator(".notice-error")).toBeVisible();
+  await capturar(page, "02-entrar-erro");
+
+  await page.getByLabel("Senha").fill(dono.password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page).toHaveURL(/\/servidores$/);
+
+  await page.getByRole("button", { name: "Sair" }).click();
+  await expect(page).toHaveURL(/\/entrar$/);
+  await page.goto("/servidores");
+  await expect(page).toHaveURL(/\/entrar$/);
+});
+
+test("máquinas, criar servidor, ligar, reiniciar, desligar e apagar", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/entrar");
+  await page.getByLabel("Usuário").fill(dono.username);
+  await page.getByLabel("Senha").fill(dono.password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page).toHaveURL(/\/servidores$/);
+
+  // E1-06: lista de máquinas com o estado de cada uma.
+  await page.getByRole("link", { name: "Máquinas" }).click();
+  const maquinas = page.getByTestId("maquina");
+  await expect(maquinas).toHaveCount(2);
+  await expect(maquinas.filter({ hasText: "Máquina principal" })).toContainText("Respondendo");
+  await expect(maquinas.filter({ hasText: "Máquina da sala" })).toContainText("Sem resposta");
+  await capturar(page, "04-maquinas");
+
+  // E1-07 e E1-08: criar servidor. A EULA começa desmarcada e sem ela não dá para criar.
+  await page.getByRole("link", { name: "Servidores" }).click();
+  await page.getByRole("link", { name: "Criar servidor" }).first().click();
+  await expect(page.getByRole("heading", { name: "Criar servidor" })).toBeVisible();
+  const eula = page.getByRole("checkbox", { name: /licença de uso do Minecraft/ });
+  const criar = page.getByRole("button", { name: "Criar servidor" });
+  await expect(eula).not.toBeChecked();
+  await expect(page.getByRole("radio", { name: /Máquina da sala/ })).toBeDisabled();
+  await page.getByLabel("Nome").fill("Mundo dos amigos");
+  await expect(criar).toBeDisabled();
+  await capturar(page, "05-criar-servidor");
+
+  await eula.check();
+  await expect(criar).toBeEnabled();
+  await criar.click();
+
+  // E1-09: página do servidor com o estado atual e ligar, desligar e reiniciar.
+  await expect(page).toHaveURL(/\/servidores\/[\w-]+$/);
+  const estado = page.locator("h1 + .status");
+  await expect(estado).toHaveText("Instalando");
+  await expect(page.getByTestId("endereco")).toHaveText("203.0.113.10:25565");
+  await capturar(page, "06-servidor-instalando", { celular: false });
+
+  const ligar = page.getByRole("button", { name: "Ligar", exact: true });
+  await expect(estado).toHaveText("Desligado", { timeout: 15_000 });
+  await ligar.click();
+  await expect(estado).toHaveText("Ligando");
+  await expect(estado).toHaveText("Ligado", { timeout: 15_000 });
+  await capturar(page, "07-servidor-ligado");
+
+  await page.getByRole("button", { name: "Reiniciar" }).click();
+  await expect(estado).not.toHaveText("Ligado");
+  await expect(estado).toHaveText("Ligado", { timeout: 20_000 });
+
+  await page.getByRole("button", { name: "Desligar" }).click();
+  await expect(estado).toHaveText("Desligando");
+  await expect(estado).toHaveText("Desligado", { timeout: 15_000 });
+
+  await page.getByRole("link", { name: "Servidores" }).first().click();
+  await expect(page.getByTestId("servidor")).toContainText("Mundo dos amigos");
+  await capturar(page, "08-servidores");
+
+  // G-06: apagar só depois de digitar o nome do servidor.
+  await page.getByRole("link", { name: "Mundo dos amigos" }).click();
+  await page.getByRole("button", { name: "Apagar servidor" }).click();
+  const dialogo = page.getByRole("dialog", { name: "Apagar servidor?" });
+  const confirmar = dialogo.getByRole("button", { name: "Apagar servidor" });
+  await expect(confirmar).toBeDisabled();
+  await dialogo.getByRole("textbox").fill("Mundo");
+  await expect(confirmar).toBeDisabled();
+  await dialogo.getByRole("textbox").fill("Mundo dos amigos");
+  await expect(confirmar).toBeEnabled();
+  await capturar(page, "09-confirmar-apagar", { celular: false, inteira: false });
+  await confirmar.click();
+  await expect(page).toHaveURL(/\/servidores$/);
+  await expect(page.getByRole("heading", { name: "Nenhum servidor ainda" })).toBeVisible();
+});
