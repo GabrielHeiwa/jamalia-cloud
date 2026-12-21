@@ -50,7 +50,14 @@ Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta
 
 4. Para descer: `docker compose down`. Os dados ficam no volume `jamalia-postgres-data`. O `docker compose down -v` apaga o banco.
 
-O Compose só cria o que leva o prefixo `jamalia-` e a label `io.jamalia.managed=true`; nada de outros projetos é tocado.
+O Compose só cria o que leva o prefixo da instância (`jamalia-` por padrão) e a label `io.jamalia.managed=true`; nada de outros projetos é tocado.
+
+**Segunda instalação na mesma máquina** (para testar sem derrubar a principal): use outra pasta e, no `.env` dela, mude o prefixo e as portas. Exemplo:
+
+```bash
+sed -i -e "s/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=jamalia-teste/" \
+  -e "s/^JAMALIA_API_PORT=.*/JAMALIA_API_PORT=8131/" -e "s/^JAMALIA_DB_PORT=.*/JAMALIA_DB_PORT=5441/" .env
+```
 
 ## Desenvolvimento
 
