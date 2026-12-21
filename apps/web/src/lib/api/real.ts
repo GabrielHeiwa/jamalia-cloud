@@ -17,7 +17,8 @@ export const real: ResourcesApi = {
   async power(id, action) {
     await request<void>(`/servers/${encodeURIComponent(id)}/power`, { method: "POST", body: { action } });
   },
-  async deleteServer(id) {
-    await request<void>(`/servers/${encodeURIComponent(id)}`, { method: "DELETE" });
+  async deleteServer(id, confirm) {
+    const query = new URLSearchParams({ confirm });
+    await request<void>(`/servers/${encodeURIComponent(id)}?${query}`, { method: "DELETE" });
   },
 };

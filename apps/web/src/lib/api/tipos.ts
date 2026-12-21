@@ -60,6 +60,6 @@ export interface ResourcesApi {
   getServer(id: string): Promise<Server>;
   createServer(body: NewServer): Promise<Server>;
   power(id: string, action: PowerAction): Promise<void>;
-  /** Ainda fora do contrato: falta a rota DELETE /servers/{serverId}. */
-  deleteServer(id: string): Promise<void>;
+  /** G-06: `confirm` é o nome que o dono digitou; a API recusa com 422 se não for igual. */
+  deleteServer(id: string, confirm: string): Promise<void>;
 }

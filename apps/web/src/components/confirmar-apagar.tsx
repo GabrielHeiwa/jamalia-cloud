@@ -10,7 +10,8 @@ type Props = {
   /** Texto que o dono precisa digitar para confirmar (G-06). */
   name: string;
   consequence: string;
-  onConfirm: () => Promise<void>;
+  /** Recebe o nome digitado, para a API conferir de novo. */
+  onConfirm: (typed: string) => Promise<void>;
 };
 
 /** Apagar sempre pede confirmação escrita: o dono digita o nome antes de o botão liberar. */
@@ -31,7 +32,7 @@ export function ConfirmarApagar({ what, name, consequence, onConfirm }: Props) {
     if (typed !== name) return;
     setSending(true);
     try {
-      await onConfirm();
+      await onConfirm(typed);
       dialog.current?.close();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não foi possível apagar.");

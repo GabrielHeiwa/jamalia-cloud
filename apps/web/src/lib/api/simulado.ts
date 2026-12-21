@@ -166,9 +166,11 @@ export const simulado: ResourcesApi = {
     });
   },
 
-  async deleteServer(id) {
+  async deleteServer(id, confirm) {
     await pause(300);
-    find(id);
+    if (find(id).name !== confirm) {
+      throw new ApiError(422, "confirmacao_invalida", "O nome digitado não é igual ao do servidor.");
+    }
     save(load().filter((s) => s.id !== id));
   },
 };

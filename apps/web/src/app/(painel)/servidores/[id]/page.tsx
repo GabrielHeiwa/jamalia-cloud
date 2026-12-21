@@ -153,8 +153,8 @@ export default function ServidorPage() {
           what="servidor"
           name={server.name}
           consequence="O servidor é desligado e o mundo salvo é apagado desta máquina. Não dá para desfazer."
-          onConfirm={async () => {
-            await api.deleteServer(id);
+          onConfirm={async (typed) => {
+            await api.deleteServer(id, typed);
             router.replace("/servidores");
           }}
         />
