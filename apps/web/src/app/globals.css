@@ -1,0 +1,419 @@
+/* Jamalia Cloud: tokens e componentes do painel. A referência está no DESIGN.md da raiz. */
+
+:root {
+  --canvas: oklch(0.982 0.004 250);
+  --surface: oklch(1 0 0);
+  --rail: oklch(0.962 0.007 250);
+  --line: oklch(0.9 0.009 250);
+  --line-strong: oklch(0.82 0.012 250);
+  --ink: oklch(0.25 0.02 262);
+  --ink-2: oklch(0.46 0.02 262);
+  --ink-3: oklch(0.58 0.015 262);
+
+  --accent: oklch(0.5 0.17 263);
+  --accent-hover: oklch(0.44 0.17 263);
+  --accent-soft: oklch(0.95 0.03 263);
+  --accent-ink: oklch(0.38 0.15 263);
+
+  --ok: oklch(0.56 0.14 152);
+  --ok-soft: oklch(0.95 0.04 152);
+  --ok-ink: oklch(0.4 0.11 152);
+  --busy: oklch(0.7 0.15 72);
+  --busy-soft: oklch(0.96 0.05 85);
+  --busy-ink: oklch(0.45 0.1 65);
+  --danger: oklch(0.55 0.2 27);
+  --danger-hover: oklch(0.49 0.2 27);
+  --danger-soft: oklch(0.96 0.03 27);
+  --danger-ink: oklch(0.45 0.17 27);
+  --idle: oklch(0.66 0.01 262);
+
+  --font: ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  --radius: 6px;
+  --radius-lg: 10px;
+  --shadow: 0 1px 2px oklch(0.25 0.02 262 / 0.06), 0 4px 16px oklch(0.25 0.02 262 / 0.06);
+  --focus: 0 0 0 3px oklch(0.5 0.17 263 / 0.3);
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font: 400 var(--text-md) / 1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+h2 {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+.mono,
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 0.95em;
+}
+
+.muted {
+  color: var(--ink-2);
+}
+
+/* Botões */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: 36px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: 500 var(--text-md) / 1 var(--font);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background 150ms var(--ease),
+    border-color 150ms var(--ease);
+}
+
+.btn:hover {
+  background: var(--rail);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.btn-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: oklch(1 0 0);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.btn-danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: oklch(1 0 0);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--danger-hover);
+}
+
+.btn-quiet-danger {
+  color: var(--danger-ink);
+}
+
+.btn-quiet-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+/* Formulários */
+.field {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.field label,
+.label {
+  font-weight: 500;
+}
+
+.field .hint {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.input {
+  width: 100%;
+  height: 38px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  transition: border-color 150ms var(--ease);
+}
+
+.input:hover {
+  border-color: var(--ink-3);
+}
+
+.input:focus-visible {
+  border-color: var(--accent);
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.check {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+}
+
+.check input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+
+/* Avisos com borda inteira e fundo tingido */
+.notice {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--rail);
+  font-size: var(--text-sm);
+}
+
+.notice svg {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex: none;
+}
+
+.notice-error {
+  border-color: oklch(0.85 0.06 27);
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.notice-info {
+  border-color: oklch(0.86 0.05 263);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* Painéis e tabelas */
+.panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table th {
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.table tr:last-child td {
+  border-bottom: 0;
+}
+
+.table tbody tr:hover {
+  background: oklch(0.985 0.004 250);
+}
+
+/* No celular cada linha vira um bloco: nome em cima e as outras colunas como "rótulo: valor". */
+@media (max-width: 760px) {
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+  }
+
+  .table tbody tr {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .table td {
+    padding: 0;
+    border: 0;
+  }
+
+  .table td[data-label] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    font-size: var(--text-sm);
+  }
+
+  .table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--ink-2);
+    font-family: var(--font);
+  }
+}
+
+/* Estado de máquina ou servidor: ponto colorido + palavra, nunca só a cor */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px var(--space-2) 2px 6px;
+  border-radius: 999px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-ok {
+  background: var(--ok-soft);
+  color: var(--ok-ink);
+}
+
+.status-busy {
+  background: var(--busy-soft);
+  color: var(--busy-ink);
+}
+
+.status-busy::before {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.status-idle {
+  background: var(--rail);
+  color: var(--ink-2);
+}
+
+.status-bad {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.skeleton {
+  display: block;
+  height: 14px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--rail), var(--canvas), var(--rail));
+  background-size: 200% 100%;
+  animation: shimmer 1.2s linear infinite;
+}
+
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before {
+    /* biome-ignore lint/complexity/noImportantStyles: quem pede menos movimento precisa vencer qualquer regra */
+    animation: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: idem */
+    transition: none !important;
+  }
+}
