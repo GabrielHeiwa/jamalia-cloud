@@ -4,7 +4,7 @@ import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import { sql } from "drizzle-orm";
 import Fastify from "fastify";
 import type { Config } from "./config.js";
-import type { Db } from "./db/client.js";
+import { type Db, isDbUnavailable } from "./db/client.js";
 import { authRoutes } from "./routes/auth.js";
 
 export async function buildApp({ config, db }: { config: Config; db: Db }) {
@@ -26,6 +26,13 @@ export async function buildApp({ config, db }: { config: Config; db: Db }) {
     }
     if (error.statusCode && error.statusCode < 500) {
       return reply.code(error.statusCode).send({ error: "requisicao_invalida", message: "Pedido inválido." });
+    }
+    if (isDbUnavailable(error)) {
+      request.log.warn({ err: error }, "banco de dados indisponível");
+      return reply.code(503).header("retry-after", "5").send({
+        error: "banco_indisponivel",
+        message: "O banco de dados está fora do ar. Tente de novo em alguns segundos.",
+      });
     }
     request.log.error(error);
     return reply.code(500).send({ error: "erro_interno", message: "Algo deu errado no servidor." });
