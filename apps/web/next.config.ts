@@ -19,6 +19,8 @@ const csp = [
 const config: NextConfig = {
   // Gera um servidor Node enxuto em .next/standalone, usado na imagem Docker.
   output: "standalone",
+  // Até 100 MiB de arquivos mais o envelope multipart.
+  experimental: { proxyClientMaxBodySize: 101 * 1024 * 1024 },
   outputFileTracingRoot: new URL("../..", import.meta.url).pathname,
   poweredByHeader: false,
   reactStrictMode: true,
