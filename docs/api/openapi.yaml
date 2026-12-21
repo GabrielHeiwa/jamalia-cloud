@@ -114,8 +114,10 @@ paths:
   /machines:
     get:
       tags: [Máquinas]
+      operationId: listMachines
       summary: Lista as máquinas conectadas e se cada uma responde (E1-06)
-      x-status: planejado
+      description: Em ordem de nome. O painel pergunta a cada Wings, a cada 10 s, se ele está de pé.
+      x-status: implementado
       responses:
         "200":
           description: Máquinas
@@ -123,16 +125,75 @@ paths:
             application/json:
               schema: { type: object, required: [machines], properties: { machines: { type: array, items: { $ref: "#/components/schemas/Machine" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
+    post:
+      tags: [Máquinas]
+      operationId: createMachine
+      summary: Cadastra uma máquina e gera o config.yml do Wings dela
+      description: |
+        Use o host interno do Wings desta instalação (<prefixo>-wings no Compose)
+        e portas distintas para a API do Wings e o SFTP. O nome não pode ficar em
+        branco nem conter caracteres de controle. A pasta deve coincidir com JAMALIA_WINGS_DIR.
+        Gera o token da máquina, que o painel guarda cifrado (AES-256-GCM com a
+        `JAMALIA_SECRET_KEY`). O `config.yml` devolvido tem o token: a tela deve
+        mostrar ou baixar uma vez, sem guardar. Resposta com `cache-control: no-store`.
+      x-status: implementado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, address, wingsHost, wingsPort, sftpPort, dataDir]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                address: { $ref: "#/components/schemas/Host" }
+                wingsHost: { $ref: "#/components/schemas/Host" }
+                wingsPort: { $ref: "#/components/schemas/Port" }
+                sftpPort: { $ref: "#/components/schemas/Port" }
+                dataDir: { type: string, maxLength: 200, pattern: "^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+/?$", description: "Pasta de dados do Wings, caminho absoluto sem `..` nem pasta oculta", examples: [/home/jamalia/jamalia-wings] }
+      responses:
+        "201":
+          description: Máquina cadastrada, ainda `offline` até o Wings subir
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [machine, wingsConfig]
+                properties:
+                  machine: { $ref: "#/components/schemas/Machine" }
+                  wingsConfig: { type: string, description: "Conteúdo do `config.yml` do Wings, com o token" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { description: "`maquina_ja_existe`: já existe uma máquina com esse nome", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { $ref: "#/components/responses/MachineSetupUnavailable" }
   /machines/{machineId}:
     parameters: [{ $ref: "#/components/parameters/MachineId" }]
     get:
       tags: [Máquinas]
+      operationId: getMachine
       summary: Estado de uma máquina, com uso de memória e disco
-      x-status: planejado
+      x-status: implementado
       responses:
         "200": { description: Máquina, content: { application/json: { schema: { $ref: "#/components/schemas/Machine" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
+  /machines/{machineId}/wings-config:
+    parameters: [{ $ref: "#/components/parameters/MachineId" }]
+    get:
+      tags: [Máquinas]
+      operationId: getWingsConfig
+      summary: Baixa de novo o config.yml do Wings, sem trocar o token
+      x-status: implementado
+      responses:
+        "200": { description: "`config.yml` com o token, com `cache-control: no-store`", content: { text/yaml: { schema: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/MachineSetupUnavailable" }
   /catalog/minecraft-versions:
     get:
       tags: [Servidores]
@@ -408,6 +469,7 @@ components:
     TooManyRequests: { description: "`muitas_tentativas`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     MachineUnavailable: { description: "`maquina_indisponivel`: o Wings da máquina não respondeu", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     DatabaseUnavailable: { description: "`banco_indisponivel`, com `retry-after: 5`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    MachineSetupUnavailable: { description: "Banco fora do ar (banco_indisponivel) ou `chave_nao_configurada`: falta a `JAMALIA_SECRET_KEY` no `.env`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   schemas:
     Error:
       type: object
@@ -418,19 +480,26 @@ components:
       type: object
       required: [id, username, role]
       properties: { id: { type: string, format: uuid }, username: { type: string }, role: { type: string, enum: [owner] } }
+    Host: { type: string, minLength: 1, maxLength: 253, pattern: "^[A-Za-z0-9.:-]+$" }
+    Port: { type: integer, minimum: 1, maximum: 65535 }
     Machine:
       type: object
-      required: [id, name, address, status]
+      required: [id, name, address, status, lastSeenAt, wingsVersion, memoryTotalMb, memoryReservedMb, diskFreeMb, serverCount, wingsHost, wingsPort, sftpPort, dataDir]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         address: { type: string, description: IP ou nome usado pelos jogadores, examples: ["203.0.113.10"] }
         status: { type: string, enum: [online, offline], description: "`online` se o Wings respondeu nos últimos 30 s" }
-        lastSeenAt: { type: [string, "null"], format: date-time }
-        memoryTotalMb: { type: integer }
+        lastSeenAt: { type: [string, "null"], format: date-time, description: Última resposta do Wings; `null` se nunca respondeu }
+        wingsVersion: { type: [string, "null"], examples: ["1.0.0"] }
+        memoryTotalMb: { type: [integer, "null"], description: "`null` até o Wings responder a primeira vez" }
         memoryReservedMb: { type: integer, description: Soma dos limites de memória dos servidores desta máquina }
-        diskFreeMb: { type: integer }
+        diskFreeMb: { type: [integer, "null"], description: "`null` até o Wings responder a primeira vez" }
         serverCount: { type: integer }
+        wingsHost: { type: string, description: Host interno autorizado neste painel para o Wings, examples: [jamalia-wings] }
+        wingsPort: { type: integer, examples: [8140] }
+        sftpPort: { type: integer, examples: [2022] }
+        dataDir: { type: string, description: Pasta de dados do Wings na máquina }
     Server:
       type: object
       required: [id, name, machineId, minecraftVersion, memoryMb, port, state]
