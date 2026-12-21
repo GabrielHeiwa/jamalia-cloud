@@ -12,7 +12,9 @@ import { useResource } from "@/lib/use-resource";
 import tela from "../../tela.module.css";
 import styles from "./novo.module.css";
 
-const MEMORIAS = [2048, 3072, 4096, 6144, 8192, 12288, 16384];
+// O contrato aceita de 1 GB a 64 GB. 4 GB é o padrão quando cabe na máquina.
+const MEMORIAS = [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384];
+const MEMORIA_PADRAO = 4096;
 const carregar = () => Promise.all([api.listMachines(), api.listVersions()]);
 
 // E1-07 e E1-08: criar servidor de Minecraft Java com Paper. O aceite da EULA é sempre do dono.
@@ -29,6 +31,11 @@ export default function NovoServidorPage() {
     (m) => m.id === (machineId ?? machines.find((x) => x.status === "online")?.id),
   );
   const free = chosen?.memoryTotalMb ? chosen.memoryTotalMb - (chosen.memoryReservedMb ?? 0) : undefined;
+  const fits = (mb: number) => free === undefined || mb <= free;
+  // Escolha do dono, se ainda couber; senão 4 GB, ou a maior opção que cabe. Nunca fica uma opção bloqueada.
+  const [memoryPick, setMemoryPick] = useState<number>();
+  const memory =
+    [memoryPick, MEMORIA_PADRAO].find((mb) => mb !== undefined && fits(mb)) ?? MEMORIAS.filter(fits).at(-1);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -118,9 +125,15 @@ export default function NovoServidorPage() {
 
           <div className="field">
             <label htmlFor="memory">Memória</label>
-            <select id="memory" name="memory" className="input" defaultValue={4096}>
+            <select
+              id="memory"
+              name="memory"
+              className="input"
+              value={memory ?? ""}
+              onChange={(e) => setMemoryPick(Number(e.target.value))}
+            >
               {MEMORIAS.map((mb) => (
-                <option key={mb} value={mb} disabled={free !== undefined && mb > free}>
+                <option key={mb} value={mb} disabled={!fits(mb)}>
                   {memoria(mb)}
                 </option>
               ))}
@@ -176,7 +189,7 @@ export default function NovoServidorPage() {
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={!eula || !chosen || !versions || sending}
+            disabled={!eula || !chosen || !versions || memory === undefined || sending}
           >
             {sending ? "Criando…" : "Criar servidor"}
           </button>
