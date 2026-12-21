@@ -21,6 +21,7 @@ Painel para gerenciar servidores de jogos, com revisões, ambientes, logs, edito
 ## Documentos
 
 - [Requisitos iniciais](docs/requisitos-iniciais.md)
+- [Contrato da API (OpenAPI)](docs/api/openapi.yaml)
 
 ## Como contribuir
 

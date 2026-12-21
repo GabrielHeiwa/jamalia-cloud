@@ -1,0 +1,496 @@
+openapi: 3.1.0
+info:
+  title: Jamalia Cloud API
+  version: 0.1.0
+  description: |
+    Contrato da etapa 1 (jogável). Cada rota diz em `x-status` se já está
+    `implementado` ou `planejado`.
+
+    Regras gerais:
+    - Autenticação por cookie `jamalia_session` (HttpOnly, SameSite=Strict, Secure),
+      criado no cadastro do dono ou no login. As telas chamam a API no mesmo domínio.
+    - Corpo dos pedidos em JSON (`content-type: application/json`), exceto envio de
+      arquivos (multipart) e conteúdo de arquivo (texto puro).
+    - Erros sempre no formato `Error`: `error` é um código estável para o painel
+      decidir o que fazer, e `message` é um texto em português para mostrar.
+    - Caminhos de arquivos são relativos à pasta do servidor de jogo. Caminhos com
+      `..` ou absolutos fora dela são recusados com `caminho_invalido`.
+servers:
+  - url: http://localhost:8130/api/v1
+security:
+  - sessionCookie: []
+paths:
+  /health:
+    get:
+      tags: [Acesso]
+      summary: Verificação de saúde da API e do banco
+      x-status: implementado
+      security: []
+      responses:
+        "200":
+          description: API e banco respondendo
+          content:
+            application/json:
+              schema: { type: object, properties: { status: { const: ok } } }
+  /auth/setup:
+    get:
+      tags: [Acesso]
+      summary: Diz se ainda falta criar a conta do dono
+      x-status: implementado
+      security: []
+      responses:
+        "200":
+          description: "`needed: true` enquanto não existe dono; a tela mostra o cadastro"
+          content:
+            application/json:
+              schema: { type: object, required: [needed], properties: { needed: { type: boolean } } }
+    post:
+      tags: [Acesso]
+      summary: Cria a conta do dono no primeiro acesso (E1-05)
+      description: |
+        Só funciona uma vez. Pede o código de instalação gerado pelo script
+        (`JAMALIA_SETUP_TOKEN` no `.env`). Já devolve o cookie de sessão.
+        Limite de 10 pedidos por minuto por IP.
+      x-status: implementado
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [setupToken, username, password]
+              properties:
+                setupToken: { type: string }
+                username: { $ref: "#/components/schemas/Username" }
+                password: { type: string, minLength: 12, maxLength: 256 }
+      responses:
+        "201": { $ref: "#/components/responses/UserWithSession" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { description: "`codigo_invalido`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`dono_ja_existe`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /auth/login:
+    post:
+      tags: [Acesso]
+      summary: Entra no painel
+      description: O usuário não diferencia maiúsculas. Limite de 10 tentativas por minuto por IP.
+      x-status: implementado
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, maxLength: 64 }
+                password: { type: string, maxLength: 256 }
+      responses:
+        "200": { $ref: "#/components/responses/UserWithSession" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { description: "`credenciais_invalidas`, a mesma para usuário inexistente e senha errada", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /auth/logout:
+    post:
+      tags: [Acesso]
+      summary: Sai do painel e apaga a sessão
+      x-status: implementado
+      security: []
+      responses:
+        "204": { description: Sessão encerrada (também sem cookie) }
+  /auth/me:
+    get:
+      tags: [Acesso]
+      summary: Usuário da sessão atual
+      x-status: implementado
+      responses:
+        "200":
+          description: Sessão válida
+          content:
+            application/json:
+              schema: { type: object, required: [user], properties: { user: { $ref: "#/components/schemas/User" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /machines:
+    get:
+      tags: [Máquinas]
+      summary: Lista as máquinas conectadas e se cada uma responde (E1-06)
+      x-status: planejado
+      responses:
+        "200":
+          description: Máquinas
+          content:
+            application/json:
+              schema: { type: object, required: [machines], properties: { machines: { type: array, items: { $ref: "#/components/schemas/Machine" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /machines/{machineId}:
+    parameters: [{ $ref: "#/components/parameters/MachineId" }]
+    get:
+      tags: [Máquinas]
+      summary: Estado de uma máquina, com uso de memória e disco
+      x-status: planejado
+      responses:
+        "200": { description: Máquina, content: { application/json: { schema: { $ref: "#/components/schemas/Machine" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /catalog/minecraft-versions:
+    get:
+      tags: [Servidores]
+      summary: Versões do Minecraft Java com Paper disponíveis para criar servidor
+      x-status: planejado
+      responses:
+        "200":
+          description: Da mais nova para a mais antiga
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [versions]
+                properties:
+                  versions: { type: array, items: { $ref: "#/components/schemas/MinecraftVersion" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /servers:
+    get:
+      tags: [Servidores]
+      summary: Lista os servidores de jogo
+      x-status: planejado
+      responses:
+        "200":
+          description: Servidores
+          content:
+            application/json:
+              schema: { type: object, required: [servers], properties: { servers: { type: array, items: { $ref: "#/components/schemas/Server" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Servidores]
+      summary: Cria um servidor de Minecraft Java com Paper (E1-07, E1-08)
+      description: |
+        A instalação roda em segundo plano: o servidor nasce com `state: installing`
+        e o progresso aparece no console. O dono precisa marcar o aceite da EULA do
+        Minecraft (https://aka.ms/MinecraftEULA); o painel nunca aceita por ele.
+        A lista de jogadores permitidos já nasce ligada (E1-13).
+      x-status: planejado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [machineId, name, minecraftVersion, memoryMb, port, eulaAccepted]
+              properties:
+                machineId: { type: string, format: uuid }
+                name: { type: string, minLength: 1, maxLength: 64 }
+                minecraftVersion: { type: string, examples: ["1.21.4"] }
+                memoryMb: { type: integer, minimum: 1024, maximum: 65536, examples: [4096] }
+                port: { type: integer, minimum: 1024, maximum: 65535, examples: [25565] }
+                eulaAccepted: { type: boolean, description: "Precisa ser `true`" }
+      responses:
+        "202": { description: Criado; instalação em andamento, content: { application/json: { schema: { $ref: "#/components/schemas/Server" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { description: "`porta_em_uso` ou `memoria_insuficiente` na máquina escolhida", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`eula_nao_aceita`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
+  /servers/{serverId}:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    get:
+      tags: [Servidores]
+      summary: Detalhes e estado de um servidor
+      x-status: planejado
+      responses:
+        "200": { description: Servidor, content: { application/json: { schema: { $ref: "#/components/schemas/Server" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /servers/{serverId}/power:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    post:
+      tags: [Servidores]
+      summary: Liga, desliga ou reinicia (E1-09)
+      description: |
+        Responde logo; a mudança de estado chega pelo console (`type: state`).
+        `stop` salva o mundo pelo comando do jogo antes de desligar.
+      x-status: planejado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [action], properties: { action: { type: string, enum: [start, stop, restart] } } }
+      responses:
+        "202": { description: Pedido aceito }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
+  /servers/{serverId}/console:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    get:
+      tags: [Console]
+      summary: Console ao vivo por WebSocket (E1-10)
+      description: |
+        Abrir com `new WebSocket("ws://<painel>/api/v1/servers/{serverId}/console")`.
+        O navegador envia o cookie de sessão; a API confere a sessão e a origem
+        (`Origin` igual ao endereço do painel) antes de aceitar.
+
+        Mensagens são JSON, uma por quadro:
+        - Ao conectar, a API manda as últimas 200 linhas (`log`) e o estado atual (`state`).
+        - API para o painel: `ConsoleLog`, `ConsoleState`, `ConsoleStats`, `ConsoleError`.
+        - Painel para a API: `ConsoleCommand`.
+
+        Fechamentos: 4401 sem sessão, 4404 servidor não existe, 4502 máquina não responde.
+        O painel deve reconectar sozinho com espera crescente.
+      x-status: planejado
+      responses:
+        "101": { description: Conexão WebSocket aberta }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /servers/{serverId}/files:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    get:
+      tags: [Arquivos]
+      summary: Lista uma pasta do servidor (E1-11)
+      x-status: planejado
+      parameters: [{ name: path, in: query, schema: { type: string, default: / } }]
+      responses:
+        "200":
+          description: Itens da pasta, pastas primeiro
+          content:
+            application/json:
+              schema: { type: object, required: [path, entries], properties: { path: { type: string }, entries: { type: array, items: { $ref: "#/components/schemas/FileEntry" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /servers/{serverId}/files/content:
+    parameters:
+      - { $ref: "#/components/parameters/ServerId" }
+      - { $ref: "#/components/parameters/FilePath" }
+    get:
+      tags: [Arquivos]
+      summary: Lê um arquivo de texto para editar
+      x-status: planejado
+      responses:
+        "200": { description: Conteúdo em UTF-8, content: { text/plain: { schema: { type: string } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { description: "`arquivo_grande`: acima de 2 MiB, use o download", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "415": { description: "`arquivo_binario`: não é texto, use o download", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    put:
+      tags: [Arquivos]
+      summary: Salva um arquivo de texto (cria se não existir)
+      x-status: planejado
+      requestBody:
+        required: true
+        content: { text/plain: { schema: { type: string, maxLength: 2097152 } } }
+      responses:
+        "204": { description: Salvo }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /servers/{serverId}/files/upload:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    post:
+      tags: [Arquivos]
+      summary: Envia um ou mais arquivos para uma pasta
+      description: Arquivo com o mesmo nome é substituído. Limite de 100 MiB por pedido.
+      x-status: planejado
+      parameters: [{ name: path, in: query, required: true, description: Pasta de destino, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files]
+              properties: { files: { type: array, items: { type: string, contentMediaType: application/octet-stream } } }
+      responses:
+        "201": { description: Enviados, content: { application/json: { schema: { type: object, properties: { entries: { type: array, items: { $ref: "#/components/schemas/FileEntry" } } } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { description: "`envio_grande`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /servers/{serverId}/files/download:
+    parameters:
+      - { $ref: "#/components/parameters/ServerId" }
+      - { $ref: "#/components/parameters/FilePath" }
+    get:
+      tags: [Arquivos]
+      summary: Baixa um arquivo
+      x-status: planejado
+      responses:
+        "200":
+          description: "Arquivo, com `content-disposition: attachment`"
+          content: { application/octet-stream: { schema: { type: string, contentMediaType: application/octet-stream } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /servers/{serverId}/allowlist:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    get:
+      tags: [Jogadores permitidos]
+      summary: Lista de jogadores permitidos (E1-13)
+      x-status: planejado
+      responses:
+        "200": { description: Lista, content: { application/json: { schema: { $ref: "#/components/schemas/Allowlist" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Jogadores permitidos]
+      summary: Liga ou desliga a lista
+      description: Desligar deixa qualquer conta original entrar; a tela deve pedir confirmação.
+      x-status: planejado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } }
+      responses:
+        "200": { description: Lista atualizada, content: { application/json: { schema: { $ref: "#/components/schemas/Allowlist" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /servers/{serverId}/allowlist/players:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    post:
+      tags: [Jogadores permitidos]
+      summary: Adiciona um jogador pelo nome da conta Minecraft
+      description: A API busca o UUID da conta original. Vale na hora se o servidor estiver ligado.
+      x-status: planejado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string, pattern: "^[A-Za-z0-9_]{3,16}$" } } }
+      responses:
+        "201": { description: Adicionado, content: { application/json: { schema: { $ref: "#/components/schemas/Player" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "`jogador_nao_encontrado`: não existe conta original com esse nome", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /servers/{serverId}/allowlist/players/{playerUuid}:
+    parameters:
+      - { $ref: "#/components/parameters/ServerId" }
+      - { name: playerUuid, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Jogadores permitidos]
+      summary: Remove um jogador da lista
+      x-status: planejado
+      responses:
+        "204": { description: Removido }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+
+components:
+  securitySchemes:
+    sessionCookie: { type: apiKey, in: cookie, name: jamalia_session }
+
+  parameters:
+    MachineId: { name: machineId, in: path, required: true, schema: { type: string, format: uuid } }
+    ServerId: { name: serverId, in: path, required: true, schema: { type: string, format: uuid } }
+    FilePath: { name: path, in: query, required: true, schema: { type: string, examples: [server.properties] } }
+
+  responses:
+    UserWithSession:
+      description: Sessão aberta; o cookie `jamalia_session` vem no `set-cookie`
+      content:
+        application/json:
+          schema: { type: object, required: [user], properties: { user: { $ref: "#/components/schemas/User" } } }
+    BadRequest: { description: "`dados_invalidos` ou `caminho_invalido`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Unauthorized: { description: "`nao_autenticado`: a tela leva ao login", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    NotFound: { description: "`nao_encontrado`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    TooManyRequests: { description: "`muitas_tentativas`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    MachineUnavailable: { description: "`maquina_indisponivel`: o Wings da máquina não respondeu", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  schemas:
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string, examples: [credenciais_invalidas] }
+        message: { type: string, examples: ["Usuário ou senha incorretos."] }
+    Username: { type: string, minLength: 3, maxLength: 32, pattern: "^[a-zA-Z0-9_.-]+$" }
+    User:
+      type: object
+      required: [id, username, role]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        role: { type: string, enum: [owner] }
+    Machine:
+      type: object
+      required: [id, name, address, status]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        address: { type: string, description: IP ou nome usado pelos jogadores, examples: ["203.0.113.10"] }
+        status: { type: string, enum: [online, offline], description: "`online` se o Wings respondeu nos últimos 30 s" }
+        lastSeenAt: { type: [string, "null"], format: date-time }
+        memoryTotalMb: { type: integer }
+        memoryReservedMb: { type: integer, description: Soma dos limites de memória dos servidores desta máquina }
+        diskFreeMb: { type: integer }
+        serverCount: { type: integer }
+    Server:
+      type: object
+      required: [id, name, machineId, minecraftVersion, memoryMb, port, state]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        machineId: { type: string, format: uuid }
+        game: { type: string, const: minecraft-java }
+        flavor: { type: string, const: paper }
+        minecraftVersion: { type: string }
+        memoryMb: { type: integer, description: Limite de memória (G-05) }
+        port: { type: integer }
+        joinAddress: { type: string, description: O que os amigos colam no jogo, examples: ["203.0.113.10:25565"] }
+        state: { $ref: "#/components/schemas/ServerState" }
+        createdAt: { type: string, format: date-time }
+    ServerState: { type: string, enum: [installing, install_failed, offline, starting, running, stopping] }
+    FileEntry:
+      type: object
+      required: [name, path, type]
+      properties:
+        name: { type: string }
+        path: { type: string }
+        type: { type: string, enum: [file, directory] }
+        size: { type: integer, description: Em bytes; 0 para pastas }
+        modifiedAt: { type: string, format: date-time }
+        editable: { type: boolean, description: "Texto até 2 MiB; pode abrir no editor" }
+    MinecraftVersion:
+      type: object
+      required: [version, javaVersion]
+      properties: { version: { type: string, examples: ["1.21.4"] }, javaVersion: { type: integer, examples: [21] } }
+    Allowlist:
+      type: object
+      required: [enabled, players]
+      properties:
+        enabled: { type: boolean, description: Nasce ligada }
+        players: { type: array, items: { $ref: "#/components/schemas/Player" } }
+    Player:
+      type: object
+      required: [uuid, name]
+      properties: { uuid: { type: string, format: uuid }, name: { type: string } }
+    ConsoleLog:
+      type: object
+      required: [type, line, at]
+      properties:
+        type: { const: log }
+        line: { type: string, description: "Uma linha do console, sem códigos de cor" }
+        at: { type: string, format: date-time }
+    ConsoleState:
+      type: object
+      required: [type, state]
+      properties: { type: { const: state }, state: { $ref: "#/components/schemas/ServerState" } }
+    ConsoleStats:
+      type: object
+      required: [type, cpuPercent, memoryMb]
+      description: A cada 2 s com o servidor ligado
+      properties:
+        type: { const: stats }
+        cpuPercent: { type: number }
+        memoryMb: { type: integer }
+        players: { type: integer, description: "Jogadores conectados, quando o servidor informar" }
+    ConsoleError:
+      type: object
+      required: [type, error, message]
+      properties: { type: { const: error }, error: { type: string }, message: { type: string } }
+    ConsoleCommand:
+      type: object
+      required: [type, command]
+      properties:
+        type: { const: command }
+        command: { type: string, maxLength: 1000, examples: [say Olá!] }
