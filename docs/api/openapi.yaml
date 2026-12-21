@@ -15,6 +15,8 @@ info:
       decidir o que fazer, e `message` é um texto em português para mostrar.
     - Caminhos de arquivos são relativos à pasta do servidor de jogo. Caminhos com
       `..` ou absolutos fora dela são recusados com `caminho_invalido`.
+    - Com o banco fora do ar, qualquer rota responde 503 `banco_indisponivel` com
+      `retry-after: 5`; a API volta sozinha quando o banco volta.
 servers:
   - url: http://localhost:8130/api/v1
 security:
@@ -32,6 +34,7 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { status: { const: ok } } }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
   /auth/setup:
     get:
       tags: [Acesso]
@@ -106,11 +109,7 @@ paths:
       summary: Usuário da sessão atual
       x-status: implementado
       responses:
-        "200":
-          description: Sessão válida
-          content:
-            application/json:
-              schema: { type: object, required: [user], properties: { user: { $ref: "#/components/schemas/User" } } }
+        "200": { description: Sessão válida, content: { application/json: { schema: { type: object, required: [user], properties: { user: { $ref: "#/components/schemas/User" } } } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /machines:
     get:
@@ -202,6 +201,23 @@ paths:
         "200": { description: Servidor, content: { application/json: { schema: { $ref: "#/components/schemas/Server" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Servidores]
+      summary: Apaga o servidor, com o mundo e os arquivos (G-06)
+      description: |
+        Sem volta: remove o servidor da máquina, com o mundo, os arquivos e a porta reservada.
+        Se estiver ligado, é desligado antes. Confirmação (G-06): a tela pede ao dono que
+        digite o nome do servidor e manda esse nome em `confirm`; a API confere de novo e
+        recusa com `confirmacao_invalida` se não for igual. Sem `confirm`, nada é apagado.
+      x-status: planejado
+      parameters: [{ name: confirm, in: query, required: true, description: Nome exato do servidor, schema: { type: string } }]
+      responses:
+        "204": { description: Servidor apagado }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { description: "`confirmacao_invalida`: o nome não confere", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
   /servers/{serverId}/power:
     parameters: [{ $ref: "#/components/parameters/ServerId" }]
     post:
@@ -373,17 +389,13 @@ paths:
         "204": { description: Removido }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-
-
 components:
   securitySchemes:
     sessionCookie: { type: apiKey, in: cookie, name: jamalia_session }
-
   parameters:
     MachineId: { name: machineId, in: path, required: true, schema: { type: string, format: uuid } }
     ServerId: { name: serverId, in: path, required: true, schema: { type: string, format: uuid } }
     FilePath: { name: path, in: query, required: true, schema: { type: string, examples: [server.properties] } }
-
   responses:
     UserWithSession:
       description: Sessão aberta; o cookie `jamalia_session` vem no `set-cookie`
@@ -395,22 +407,17 @@ components:
     NotFound: { description: "`nao_encontrado`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     TooManyRequests: { description: "`muitas_tentativas`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     MachineUnavailable: { description: "`maquina_indisponivel`: o Wings da máquina não respondeu", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-
+    DatabaseUnavailable: { description: "`banco_indisponivel`, com `retry-after: 5`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   schemas:
     Error:
       type: object
       required: [error, message]
-      properties:
-        error: { type: string, examples: [credenciais_invalidas] }
-        message: { type: string, examples: ["Usuário ou senha incorretos."] }
+      properties: { error: { type: string, examples: [credenciais_invalidas] }, message: { type: string, examples: ["Usuário ou senha incorretos."] } }
     Username: { type: string, minLength: 3, maxLength: 32, pattern: "^[a-zA-Z0-9_.-]+$" }
     User:
       type: object
       required: [id, username, role]
-      properties:
-        id: { type: string, format: uuid }
-        username: { type: string }
-        role: { type: string, enum: [owner] }
+      properties: { id: { type: string, format: uuid }, username: { type: string }, role: { type: string, enum: [owner] } }
     Machine:
       type: object
       required: [id, name, address, status]
@@ -467,10 +474,7 @@ components:
     ConsoleLog:
       type: object
       required: [type, line, at]
-      properties:
-        type: { const: log }
-        line: { type: string, description: "Uma linha do console, sem códigos de cor" }
-        at: { type: string, format: date-time }
+      properties: { type: { const: log }, line: { type: string, description: "Uma linha do console, sem códigos de cor" }, at: { type: string, format: date-time } }
     ConsoleState:
       type: object
       required: [type, state]
@@ -491,6 +495,4 @@ components:
     ConsoleCommand:
       type: object
       required: [type, command]
-      properties:
-        type: { const: command }
-        command: { type: string, maxLength: 1000, examples: [say Olá!] }
+      properties: { type: { const: command }, command: { type: string, maxLength: 1000, examples: ["say Olá!"] } }
