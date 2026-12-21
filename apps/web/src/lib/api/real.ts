@@ -1,0 +1,23 @@
+import { request } from "./http";
+import type { Machine, MinecraftVersion, ResourcesApi, Server } from "./tipos";
+
+/** Rotas de máquinas e servidores como estão no contrato. Ligue com NEXT_PUBLIC_JAMALIA_SIMULADO=false. */
+export const real: ResourcesApi = {
+  async listMachines() {
+    return (await request<{ machines: Machine[] }>("/machines")).machines;
+  },
+  async listVersions() {
+    return (await request<{ versions: MinecraftVersion[] }>("/catalog/minecraft-versions")).versions;
+  },
+  async listServers() {
+    return (await request<{ servers: Server[] }>("/servers")).servers;
+  },
+  getServer: (id) => request<Server>(`/servers/${encodeURIComponent(id)}`),
+  createServer: (body) => request<Server>("/servers", { method: "POST", body }),
+  async power(id, action) {
+    await request<void>(`/servers/${encodeURIComponent(id)}/power`, { method: "POST", body: { action } });
+  },
+  async deleteServer(id) {
+    await request<void>(`/servers/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+};
