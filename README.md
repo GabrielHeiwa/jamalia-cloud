@@ -44,16 +44,20 @@ Depois: `scripts/jamalia.sh subir`, `descer` e `estado`. Para remover: `scripts/
 
 ## Subir local no WSL (sem o script)
 
-Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta do repositório.
+Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta do repositório. Prefira o [script](#instalar-com-o-script): ele faz estes passos e confere a máquina antes.
 
-1. Crie o `.env` com senhas novas (ele nunca vai para o git):
+1. Crie o `.env` com senhas novas (ele nunca vai para o git). Se já existe um `.env` nesta pasta, pule este passo: criar de novo troca as chaves e o painel perde o acesso ao banco e às máquinas.
 
    ```bash
-   cp .env.example .env
-   sed -i "s/^JAMALIA_DB_PASSWORD=.*/JAMALIA_DB_PASSWORD=$(openssl rand -hex 24)/" .env
-   sed -i "s/^JAMALIA_SETUP_TOKEN=.*/JAMALIA_SETUP_TOKEN=$(openssl rand -hex 24)/" .env
-   sed -i "s/^JAMALIA_SECRET_KEY=.*/JAMALIA_SECRET_KEY=$(openssl rand -hex 32)/" .env
+   if [ -e .env ]; then echo "Já existe um .env aqui: pule este passo."; else
+     cp .env.example .env && chmod 600 .env
+     sed -i "s/^JAMALIA_DB_PASSWORD=.*/JAMALIA_DB_PASSWORD=$(openssl rand -hex 24)/" .env
+     sed -i "s/^JAMALIA_SETUP_TOKEN=.*/JAMALIA_SETUP_TOKEN=$(openssl rand -hex 24)/" .env
+     sed -i "s/^JAMALIA_SECRET_KEY=.*/JAMALIA_SECRET_KEY=$(openssl rand -hex 32)/" .env
+   fi
    ```
+
+   Se esta máquina já tem outra instalação do Jamalia (de outra pasta ou de outro `.env`), troque antes o prefixo e as portas, como em [Segunda instalação](#segunda-instalação-na-mesma-máquina) abaixo. Com o mesmo prefixo, o `docker compose up` toma os containers e o banco da outra. O `scripts/jamalia.sh instalar` confere isso e para com um aviso, mesmo com um `.env` feito à mão.
 
 2. Suba o banco, a API e o painel. As portas ficam no `.env` (painel na 8120, API na 8130 e banco na 5440, só nesta máquina):
 
@@ -82,7 +86,9 @@ Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta
 
 O Compose só cria o que leva o prefixo da instância (`jamalia-` por padrão) e a label `io.jamalia.managed=true`; nada de outros projetos é tocado.
 
-**Segunda instalação na mesma máquina** (para testar sem derrubar a principal): use outra pasta e, no `.env` dela, mude o prefixo e as portas. Exemplo:
+### Segunda instalação na mesma máquina
+
+Para testar sem derrubar a principal, use outra pasta e, no `.env` dela, mude o prefixo e as portas. Exemplo:
 
 ```bash
 sed -i -e "s/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=jamalia-teste/" \
