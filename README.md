@@ -102,3 +102,7 @@ Mudou o `apps/api/src/db/schema.ts`? Gere a migração com `pnpm --filter @jamal
 ## Como contribuir
 
 O trabalho sai de uma branch própria e entra por PR na `dev`. A `main` guarda as versões publicadas.
+
+### Console do servidor
+
+O navegador abre `/api/v1/servers/{serverId}/console` em ws ou wss na origem do painel. O servidor standalone do Next encaminha o Upgrade pela mesma regra de `src/proxy.ts` usada no HTTP, para `JAMALIA_API_URL`. A API precisa validar a origem do painel e a sessão antes de aceitar. O modo padrão simula o canal no navegador. Para testar a rota com uma API compatível, gere o build com `NEXT_PUBLIC_JAMALIA_SIMULADO=false`.
