@@ -29,6 +29,7 @@ case "$1 ${2:-}" in
   "ps "* | "volume ls" | "network ls" | "image ls")
     if [[ "$*" == *working_dir* ]]; then printf "%s" "${FAKE_PASTA:-}"
     elif [[ "$*" == *network=* ]]; then printf "%s" "${FAKE_ANTIGOS:-}"
+    elif [[ " $* " == *" -q "* && "$1" == volume && -n "${FAKE_VOLUMES+x}" ]]; then printf "%s" "$FAKE_VOLUMES"
     elif [[ " $* " == *" -q "* ]]; then printf "%s" "${FAKE_IDS:-}"; else printf "%s" "${FAKE_PORTS:-}"; fi ;;
 esac'
 falso docker "$DOCKER_FALSO"
@@ -313,6 +314,121 @@ touch "$TMP/wings/config.yml"
 roda -- instalar --env "$ENV"
 espera "reinstalar com o Wings já ligado sobe o Wings junto" tem "$LOG" "docker-compose.wings.yml up -d"
 espera "reinstalar com o Wings já ligado: a dica repete o --env" tem "$TMP/saida" "scripts/jamalia.sh subir --env $ENV"
+
+echo "Revisor rodada 7: subir, descer e desinstalar a partir de outra cópia do repositório"
+# Outra cópia com um .env que tem o prefixo e uma senha, e os containers dessa instalação
+# foram subidos de outra pasta (FAKE_PASTA). O instalar já para; estes três também têm de parar.
+ENVO="$TMP/outra-copia.env"
+cp "$RAIZ/.env.example" "$ENVO"
+sed -i -e 's/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=teste-o/' -e 's/^JAMALIA_DB_PASSWORD=.*/JAMALIA_DB_PASSWORD=senhaescritaamao123/' \
+  -e "s#^JAMALIA_WINGS_DIR=.*#JAMALIA_WINGS_DIR=$TMP/wings-o#" -e 's/^JAMALIA_UID=.*/JAMALIA_UID=1000/' -e 's/^JAMALIA_GID=.*/JAMALIA_GID=1000/' \
+  -e 's/^JAMALIA_DOCKER_GID=.*/JAMALIA_DOCKER_GID=999/' "$ENVO"
+roda FAKE_IDS="abc123" FAKE_PASTA="/outra/copia" -- descer --env "$ENVO"
+espera "descer de outra cópia: para e não desce a instalação dos outros" bash -c "test $RC -ne 0 && ! grep -qE ' down' '$LOG' && ! grep -qE '^docker stop' '$LOG'"
+roda FAKE_IDS="abc123" FAKE_PASTA="/outra/copia" -- subir --env "$ENVO"
+espera "subir de outra cópia: para e não recria os containers dos outros" bash -c "test $RC -ne 0 && ! grep -qE ' up -d' '$LOG'"
+roda FAKE_IDS="abc123" FAKE_PASTA="/outra/copia" -- desinstalar --env "$ENVO" --apagar-dados --confirmar teste-o
+espera "desinstalar de outra cópia: para e não remove nada" bash -c "test $RC -ne 0 && ! grep -qE ' down| rm ' '$LOG'"
+
+echo "Revisor rodada 7: pasta que já existia com arquivos do dono"
+# O dono aponta --pasta-wings para uma pasta que já tinha coisas dele. A marca da instalação
+# não pode transformar essa pasta em "pasta desta instalação" para o --apagar-dados.
+ENVP="$TMP/pasta-antiga.env"
+mkdir -p "$TMP/pasta-antiga" && touch "$TMP/pasta-antiga/mundo-antigo-do-dono"
+roda -- instalar --env "$ENVP" --prefixo teste-p --porta-web 18520 --porta-api 18530 --porta-banco 15540 --porta-wings 18540 --porta-sftp 12522 --pasta-wings "$TMP/pasta-antiga"
+roda -- desinstalar --env "$ENVP" --apagar-dados --confirmar teste-p
+espera "desinstalar --apagar-dados não apaga o que já existia na pasta antes da instalação" test -e "$TMP/pasta-antiga/mundo-antigo-do-dono"
+
+if grep -q -- '--https' "$SCRIPT"; then
+  echo "Revisor rodada 7 (só com o HTTPS, #33): pasta da CA que já existia com arquivos do dono"
+  ENVT="$TMP/tls-antiga.env"
+  mkdir -p "$TMP/home/teste-t-tls" && touch "$TMP/home/teste-t-tls/arquivo-antigo-do-dono"
+  roda -- instalar --env "$ENVT" --prefixo teste-t --porta-web 18560 --porta-api 18561 --porta-banco 15560 --porta-wings 18562 --porta-sftp 12560 --pasta-wings "$TMP/wings-t" --https 192.168.0.10 --porta-https 18563
+  roda -- desinstalar --env "$ENVT" --apagar-dados --confirmar teste-t
+  espera "desinstalar --apagar-dados não apaga o que já existia na pasta da CA antes da instalação" test -e "$TMP/home/teste-t-tls/arquivo-antigo-do-dono"
+fi
+
+echo "Revisor rodada 7: asserção da rodada 6 que saiu do arquivo"
+ENVM2="$TMP/mao2.env"
+cp "$RAIZ/.env.example" "$ENVM2"
+sed -i 's/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=teste-m2/' "$ENVM2"
+roda FAKE_IDS="abc123" -- instalar --env "$ENVM2" --pasta-wings "$TMP/wings-m2"
+espera ".env feito à mão com prefixo de outra instalação: não grava senha nova" bash -c "grep -q '^JAMALIA_DB_PASSWORD=\$' '$ENVM2'"
+
+echo "Instalação descida não é assumida por outra cópia"
+ENVD="$TMP/dona.env"
+roda -- instalar --env "$ENVD" --prefixo teste-d --porta-web 18580 --porta-api 18581 --porta-banco 15580 --porta-wings 18582 --porta-sftp 12580 --pasta-wings "$TMP/wings-d"
+REGD="$TMP/home/.local/state/jamalia/instalacoes/teste-d"
+espera "instalar grava quem é a dona (este .env e esta pasta), só para o dono ler" \
+  bash -c "test $RC -eq 0 && grep -qx 'env=$ENVD' '$REGD' && test \"\$(stat -c %a '$REGD')\" = 600 && test \"\$(stat -c %a '$TMP/home/.local/state/jamalia/instalacoes')\" = 700"
+roda -- descer --env "$ENVD"
+ENVD2="$TMP/copia-da-descida.env"
+cp "$RAIZ/.env.example" "$ENVD2"
+sed -i -e 's/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=teste-d/' -e 's/^JAMALIA_DB_PASSWORD=.*/JAMALIA_DB_PASSWORD=senhaescritaamao456/' "$ENVD2"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-d" -- instalar --env "$ENVD2" --pasta-wings "$TMP/wings-d2"
+espera "instalar de outra cópia com a instalação descida: recusa e não sobe nada" \
+  bash -c "test $RC -ne 0 && grep -q \"prefixo 'teste-d'\" '$TMP/saida' && ! grep -q ' up -d' '$LOG' && test ! -e '$TMP/wings-d2'"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-d" -- subir --env "$ENVD2"
+espera "subir de outra cópia com a instalação descida: recusa" bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
+ENVE="$TMP/estado-outra.env"
+cp "$ENVD2" "$ENVE"
+sed -i "s/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=teste-e/" "$ENVE"
+roda FAKE_IDS="abc123" FAKE_PASTA="/outra/copia" -- estado --env "$ENVE"
+espera "estado de outra cópia: recusa e não lista a instalação dos outros" \
+  bash -c "test $RC -ne 0 && ! grep -qE 'docker-compose(\.wings)?\.yml ps' '$LOG' && ! grep -q 'Servidores de jogo' '$TMP/saida'"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-d" -- subir --env "$ENVD"
+espera "a dona sobe de novo a instalação descida" bash -c "test $RC -eq 0 && grep -q 'docker-compose.yml up -d' '$LOG'"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-d" -- desinstalar --env "$ENVD" --apagar-dados --confirmar teste-d
+espera "desinstalar --apagar-dados apaga o registro da dona" bash -c "test $RC -eq 0 && test ! -e '$REGD' && grep -q '^docker volume rm vol-d' '$LOG'"
+ENVL="$TMP/sem-registro.env"
+cp "$ENVD2" "$ENVL"
+sed -i 's/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=teste-l/' "$ENVL"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-l" -- instalar --env "$ENVL" --pasta-wings "$TMP/wings-l"
+espera "sem registro, só o volume (instalação descida feita antes do registro): outra cópia não assume" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$TMP/home/.local/state/jamalia/instalacoes/teste-l'"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-l" -- descer --env "$ENVL"
+espera "sem registro, só o volume: descer de outra cópia também recusa" bash -c "test $RC -ne 0 && ! grep -q ' down' '$LOG'"
+
+echo "Pasta do Wings que já existia"
+mkdir -p "$TMP/pasta-vazia"
+roda -- instalar --env "$TMP/pasta-vazia.env" --prefixo teste-v --porta-web 18590 --porta-api 18591 --porta-banco 15590 --porta-wings 18592 --porta-sftp 12590 --pasta-wings "$TMP/pasta-vazia"
+espera "pasta que já existia vazia ganha a marca" grep -qx teste-v "$TMP/pasta-vazia/.jamalia-instalacao"
+espera "pasta que já existia com arquivos não ganha a marca" test ! -e "$TMP/pasta-antiga/.jamalia-instalacao"
+mkdir -p "$TMP/pasta-cheia" && touch "$TMP/pasta-cheia/.arquivo-escondido-do-dono"
+roda -- instalar --env "$TMP/pasta-cheia.env" --prefixo teste-c --porta-web 18595 --porta-api 18596 --porta-banco 15595 --porta-wings 18597 --porta-sftp 12595 --pasta-wings "$TMP/pasta-cheia"
+espera "pasta só com arquivo escondido também conta como cheia: sem marca, e o instalar avisa" \
+  bash -c "test $RC -eq 0 && test ! -e '$TMP/pasta-cheia/.jamalia-instalacao' && grep -q 'já existia com arquivos' '$TMP/saida'"
+
+echo "Wings: só a cópia dona, e pasta que já existia"
+ENVW="$TMP/so-wings.env"
+config_wings teste-w 18600 12600 "$TMP/wings-w" >"$TMP/config-w.yml"
+roda FAKE_REMOTO_OK=1 -- wings --env "$ENVW" --config "$TMP/config-w.yml"
+REGW="$TMP/home/.local/state/jamalia/instalacoes/teste-w"
+espera "só o Wings: grava quem é a dona, como o instalar" bash -c "test $RC -eq 0 && grep -qx 'env=$ENVW' '$REGW'"
+roda -- subir --env "$ENVW"
+espera "só o Wings: a dona sobe (o .env sem senha do banco vale aqui)" \
+  bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG' && ! grep -q 'docker-compose.yml' '$LOG'"
+ENVW2="$TMP/so-wings-copia.env"
+cp "$ENVW" "$ENVW2"
+roda -- descer --env "$ENVW2"
+espera "só o Wings: descer com o .env copiado para outra cópia recusa" \
+  bash -c "test $RC -ne 0 && ! grep -q 'wings.yml down' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
+roda -- wings --env "$ENVW2" --config "$TMP/config-w.yml"
+espera "wings de outra cópia recusa e não sobe nada" bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
+roda -- descer --env "$ENVW"
+espera "só o Wings: a dona desce" bash -c "test $RC -eq 0 && grep -q 'wings.yml down' '$LOG'"
+mkdir -p "$TMP/pasta-q" && touch "$TMP/pasta-q/mundo-antigo"
+config_wings teste-q 18605 12605 "$TMP/pasta-q" >"$TMP/config-q.yml"
+roda FAKE_REMOTO_OK=1 -- wings --env "$TMP/q.env" --config "$TMP/config-q.yml"
+espera "só o Wings numa pasta que já existia com arquivos: sem marca, e avisa" \
+  bash -c "test $RC -eq 0 && test ! -e '$TMP/pasta-q/.jamalia-instalacao' && test -e '$TMP/pasta-q/mundo-antigo' && grep -q 'já existia com arquivos' '$TMP/saida'"
+ENVP="$TMP/pasta-p.env"
+mkdir -p "$TMP/pasta-p" && touch "$TMP/pasta-p/mundo-antigo"
+roda -- instalar --env "$ENVP" --prefixo teste-p --porta-web 18610 --porta-api 18611 --porta-banco 15610 --porta-wings 18612 --porta-sftp 12610 --pasta-wings "$TMP/pasta-p"
+config_wings teste-p 18612 12610 "$TMP/pasta-p" >"$TMP/config-p.yml"
+roda -- wings --env "$ENVP" --config "$TMP/config-p.yml"
+espera "wings --config depois do instalar não marca a pasta que já existia com arquivos" \
+  bash -c "test $RC -eq 0 && test -e '$TMP/pasta-p/config.yml' && test ! -e '$TMP/pasta-p/.jamalia-instalacao'"
 
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"
