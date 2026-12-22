@@ -1,4 +1,6 @@
-// Rodar em apps/web depois do build com NEXT_PUBLIC_JAMALIA_SIMULADO=false. API de teste local.
+// Contrato da tela com a API: o painel de verdade (build standalone, com CSP e proxy) falando com uma
+// API de teste no formato das rotas da API (console WebSocket, arquivos e jogadores permitidos).
+// Rodar em apps/web depois do "pnpm build"; o scripts/ci-local.sh já roda.
 const { chromium, expect } = require("@playwright/test");
 const { WebSocketServer } = require("next/dist/compiled/ws");
 const { spawn } = require("node:child_process");
@@ -11,8 +13,22 @@ const host = "127.0.0.1";
 const cookie = crypto.randomUUID();
 const player = { name: "Lua_07", uuid: crypto.randomUUID() };
 let players = [];
-const item = { name: "a & b.txt", path: "a & b.txt", type: "file", editable: true };
+const item = { name: "a & b.txt", path: "a & b.txt", type: "file", size: 8, editable: true };
 let text = "original";
+const server = {
+  id,
+  name: "Vale do Cedro",
+  machineId: crypto.randomUUID(),
+  game: "minecraft-java",
+  flavor: "paper",
+  minecraftVersion: "1.21.4",
+  memoryMb: 4096,
+  port: 25565,
+  joinAddress: "203.0.113.10:25565",
+  state: "running",
+  eulaAcceptedAt: new Date().toISOString(),
+  createdAt: new Date().toISOString(),
+};
 const api = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const path = url.pathname;
@@ -21,8 +37,8 @@ const api = http.createServer(async (req, res) => {
     res.end(JSON.stringify(value));
   };
   if (path.endsWith("/auth/me")) return json({ user: { username: "dono", role: "owner" } });
-  if (path === base)
-    return json({ id, name: "Vale do Cedro", state: "running", memoryMb: 4096, port: 25565 });
+  // Mesmo formato de GET /api/v1/servers/{id} da API (apps/api/src/routes/servers.ts).
+  if (path === base) return json(server);
   if (path === `${base}/allowlist`) return json({ enabled: true, players });
   if (path === `${base}/allowlist/players` && req.method === "POST") {
     const data = await new Response(req).json();
@@ -51,7 +67,9 @@ const api = http.createServer(async (req, res) => {
     const form = await new Response(req, { headers: req.headers }).formData();
     assert.equal(await form.get("files").text(), "teste");
     res.statusCode = 201;
-    return json({ entries: [] });
+    return json({
+      entries: [{ name: "teste.txt", path: "teste.txt", type: "file", size: 5, editable: true }],
+    });
   }
   res.writeHead(404).end();
 });

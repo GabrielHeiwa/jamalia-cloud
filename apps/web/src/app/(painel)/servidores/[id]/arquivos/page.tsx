@@ -3,10 +3,10 @@
 import { CircleAlert, Download, FileText, Folder, Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, SIMULADO } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { Ferramenta } from "../ferramenta";
 import styles from "../servidor.module.css";
-import { baixar, enviar, type Item, ler, listar, salvar } from "./arquivos";
+import { baixar, enviar, type Item, ler, limiteEditor, listar, mib, salvar } from "./arquivos";
 import css from "./lista.module.css";
 
 function Arquivos({ id }: { id: string }) {
@@ -71,6 +71,12 @@ function Arquivos({ id }: { id: string }) {
   }, [executar, pasta]);
 
   function abrir(item: Item) {
+    // A API já diz que o editor não abre esse arquivo: explica o motivo em vez de um botão morto.
+    if (item.type === "file" && item.editable === false) {
+      setInfo("");
+      setErro((item.size ?? 0) > 2 * mib ? limiteEditor : "Este arquivo não é texto. Use Baixar.");
+      return;
+    }
     return executar(async () => {
       if (item.type === "directory") return pasta(item.path);
       const text = await ler(id, item.path);
@@ -129,9 +135,6 @@ function Arquivos({ id }: { id: string }) {
           </>
         )}
       </div>
-      {SIMULADO && (
-        <span className="muted">Nesta simulação, os arquivos voltam ao exemplo ao recarregar a página.</span>
-      )}
       <div className={styles.row}>
         <strong className={css.path}>{editor?.item.path ?? (path === "/" ? "Pasta inicial" : path)}</strong>
         {(editor || path !== "/") && (
@@ -199,12 +202,7 @@ function Arquivos({ id }: { id: string }) {
           {items?.length === 0 && <p className="muted">Pasta vazia.</p>}
           {items?.map((item) => (
             <div key={item.path} className={css.item}>
-              <button
-                type="button"
-                disabled={busy || (item.editable === false && item.type === "file")}
-                className={css.open}
-                onClick={() => abrir(item)}
-              >
+              <button type="button" disabled={busy} className={css.open} onClick={() => abrir(item)}>
                 {item.type === "directory" ? <Folder size={18} /> : <FileText size={18} />}
                 <span>{item.name}</span>
               </button>

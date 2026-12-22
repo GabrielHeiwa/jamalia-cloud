@@ -1,11 +1,15 @@
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
+import websocket from "@fastify/websocket";
 import { sql } from "drizzle-orm";
 import Fastify from "fastify";
 import type { Config } from "./config.js";
 import { type Db, isDbUnavailable } from "./db/client.js";
+import { allowlistRoutes } from "./routes/allowlist.js";
 import { authRoutes } from "./routes/auth.js";
+import { consoleRoutes } from "./routes/console.js";
+import { fileRoutes } from "./routes/files.js";
 import { machineRoutes } from "./routes/machines.js";
 import { serverRoutes } from "./routes/servers.js";
 import { wingsRemoteRoutes } from "./routes/wings-remote.js";
@@ -20,6 +24,8 @@ export async function buildApp({ config, db }: { config: Config; db: Db }) {
 
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
+  // Console (E1-10): mensagens do navegador são comandos curtos.
+  await app.register(websocket, { options: { maxPayload: 4096 } });
 
   app.setErrorHandler((error: { validation?: unknown; statusCode?: number }, request, reply) => {
     if (error.validation) {
@@ -29,6 +35,9 @@ export async function buildApp({ config, db }: { config: Config; db: Db }) {
       return reply
         .code(429)
         .send({ error: "muitas_tentativas", message: "Espere um minuto e tente de novo." });
+    }
+    if (error.statusCode === 413) {
+      return reply.code(413).send({ error: "envio_grande", message: "O envio passa do limite permitido." });
     }
     if (error.statusCode && error.statusCode < 500) {
       return reply.code(error.statusCode).send({ error: "requisicao_invalida", message: "Pedido inválido." });
@@ -56,6 +65,9 @@ export async function buildApp({ config, db }: { config: Config; db: Db }) {
   await app.register(authRoutes, { prefix: "/api/v1/auth", db, config });
   await app.register(machineRoutes, { prefix: "/api/v1/machines", db, config });
   await app.register(serverRoutes, { prefix: "/api/v1", db, config });
+  await app.register(consoleRoutes, { prefix: "/api/v1", db, config });
+  await app.register(fileRoutes, { prefix: "/api/v1", db, config });
+  await app.register(allowlistRoutes, { prefix: "/api/v1", db, config });
   await app.register(wingsRemoteRoutes, { prefix: "/api/remote", db, config });
   return app;
 }

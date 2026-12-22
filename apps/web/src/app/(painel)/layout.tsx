@@ -1,12 +1,12 @@
 "use client";
 
-import { Gamepad2, Info, LogOut, Server } from "lucide-react";
+import { Gamepad2, LogOut, Server } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import { Logo } from "@/components/logo";
-import { ApiError, api, SIMULADO, type User } from "@/lib/api";
+import { ApiError, api, type User } from "@/lib/api";
 import styles from "./painel.module.css";
 
 const MENU = [
@@ -79,16 +79,7 @@ export default function PainelLayout({ children }: { children: ReactNode }) {
         ))}
       </nav>
 
-      <main className={styles.content}>
-        {SIMULADO && !pathname.startsWith("/maquinas") && (
-          <p className="notice notice-info" data-testid="aviso-simulado">
-            <Info />
-            Os servidores, e as máquinas de exemplo usadas para criá-los, são simulados neste navegador até a
-            API ter essas rotas. O login e a tela Máquinas são reais.
-          </p>
-        )}
-        {children}
-      </main>
+      <main className={styles.content}>{children}</main>
     </div>
   );
 }

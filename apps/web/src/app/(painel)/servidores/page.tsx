@@ -71,7 +71,7 @@ export default function ServidoresPage() {
                     <ServerStatus state={server.state} />
                   </td>
                   <td data-label="Endereço para jogar" className="mono">
-                    {server.joinAddress ?? `porta ${server.port}`}
+                    {server.joinAddress}
                   </td>
                   <td data-label="Máquina">{machineName(server.machineId)}</td>
                   <td data-label="Memória" className="num">
