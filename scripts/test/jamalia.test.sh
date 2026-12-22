@@ -137,6 +137,33 @@ ENV2="$TMP/outra.env"
 roda -- instalar --env "$ENV2" --prefixo teste-y --porta-web 18121 --porta-api 18131 --porta-banco 15441 --porta-wings 18141 --porta-sftp 12023 --pasta-wings "$TMP/wings2"
 espera "outra instalação ganha chaves diferentes" test "$(sed -n 's/^JAMALIA_SECRET_KEY=//p' "$ENV")" != "$(sed -n 's/^JAMALIA_SECRET_KEY=//p' "$ENV2")"
 
+echo "Subir, descer e estado"
+touch "$TMP/wings/config.yml"
+roda FAKE_IDS="abc123" -- descer --env "$ENV"
+espera "descer para o Wings antes dos jogos" bash -c "grep -n 'docker-compose.wings.yml down' '$LOG' | grep -q '^[0-9]*:' && test \$(grep -n 'wings.yml down' '$LOG' | cut -d: -f1) -lt \$(grep -n '^docker stop' '$LOG' | cut -d: -f1)"
+espera "descer só para jogos com as duas labels e io.jamalia.server" tem "$LOG" "docker ps -a --filter label=io.jamalia.server -q --filter label=io.jamalia.managed=true --filter label=io.jamalia.instance=teste-x"
+espera "descer não apaga nada" nao_tem "$LOG" " rm "
+roda -- subir --env "$ENV"
+espera "subir sobe painel e Wings" bash -c "grep -q 'docker-compose.yml up -d' '$LOG' && grep -q 'docker-compose.wings.yml up -d' '$LOG'"
+roda -- estado --env "$ENV"
+espera "estado mostra jogos e API" bash -c "grep -q 'Servidores de jogo' '$TMP/saida' && grep -q 'API: respondendo' '$TMP/saida'"
+
+echo "Desinstalar"
+roda -- desinstalar --env "$ENV"
+espera "sem confirmação não remove nada" bash -c "test $RC -ne 0 && ! grep -q ' down' '$LOG'"
+roda -- desinstalar --env "$ENV" --confirmar teste-y
+espera "confirmação com outro prefixo é recusada" tem "$TMP/saida" "não bate com o prefixo 'teste-x'"
+roda FAKE_IDS="id1" -- desinstalar --env "$ENV" --confirmar teste-x
+espera "desinstala" test "$RC" -eq 0
+espera "remove jogos só pelas duas labels" tem "$LOG" "docker ps -a --filter label=io.jamalia.server -q --filter label=io.jamalia.managed=true --filter label=io.jamalia.instance=teste-x"
+espera "remove redes e imagens só pelas duas labels" bash -c "grep -q 'docker network ls -q --filter label=io.jamalia.managed=true --filter label=io.jamalia.instance=teste-x' '$LOG' && grep -q 'docker image ls -q --filter label=io.jamalia.managed=true --filter label=io.jamalia.instance=teste-x' '$LOG'"
+espera "sem --apagar-dados mantém banco, pasta e .env" bash -c "! grep -q '^docker volume rm' '$LOG' && test -d '$TMP/wings' && test -f '$ENV'"
+espera "diz o que ficou guardado" tem "$TMP/saida" "o banco, no volume teste-x-postgres-data"
+roda FAKE_IDS="vol1" -- desinstalar --env "$ENV" --apagar-dados --confirmar teste-x
+espera "com --apagar-dados remove o volume pelas duas labels" bash -c "grep -q 'docker volume ls -q --filter label=io.jamalia.managed=true --filter label=io.jamalia.instance=teste-x' '$LOG' && grep -q '^docker volume rm vol1' '$LOG'"
+espera "com --apagar-dados apaga a pasta do Wings e o .env" bash -c "test ! -e '$TMP/wings' && test ! -e '$ENV'"
+espera "a outra instalação ficou intacta" bash -c "test -f '$ENV2' && test -d '$TMP/wings2'"
+
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"
 espera "em nenhum teste rodou sudo, prune ou docker system" test ! -e "$TMP/proibido"

@@ -35,6 +35,8 @@ Numa máquina Linux (ou Ubuntu no WSL) com Docker e Docker Compose v2, na pasta 
 
 4. Ligue esta máquina ao painel seguindo [Ligar uma máquina](#ligar-uma-máquina-wings).
 
+Depois: `scripts/jamalia.sh subir`, `descer` e `estado`. Para remover: `scripts/jamalia.sh desinstalar` remove containers, redes e imagens desta instalação e guarda banco, mundos salvos e `.env`. Com `--apagar-dados`, apaga também esses dados.
+
 - **Prefixo e portas:** `scripts/jamalia.sh instalar --prefixo teste --porta-web 18120 --porta-api 18130 --porta-banco 15440 --porta-wings 18140 --porta-sftp 12022 --env .env.teste` cria uma segunda instalação ao lado da primeira. Use o mesmo `--env` nos outros comandos. Veja todas as opções com `scripts/jamalia.sh --help`.
 - **O que o script toca:** só o que leva as duas labels desta instalação (`io.jamalia.managed=true` e `io.jamalia.instance=<prefixo>`). Ele nunca roda `prune` e não mexe em outros projetos.
 - **Rede:** o script não abre portas no roteador nem no firewall. Isso fica com você.
