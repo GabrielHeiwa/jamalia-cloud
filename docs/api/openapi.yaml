@@ -351,12 +351,13 @@ paths:
         - API para o painel: `ConsoleLog`, `ConsoleState`, `ConsoleStats`, `ConsoleError`.
         - Painel para a API: `ConsoleCommand`.
         - Códigos de `ConsoleError`: `mensagem_invalida` (comando vazio, com quebra de
-          linha ou acima de 1000 caracteres), `servidor_desligado`, `erro_na_maquina` e
-          `muitas_mensagens`.
+          linha ou acima de 1000 caracteres), `servidor_desligado`, `erro_na_maquina`,
+          `muitas_mensagens` e `banco_indisponivel` (o banco caiu com o console aberto;
+          a conexão continua e o estado volta quando o banco voltar).
 
         Fechamentos (a conexão abre e logo fecha com o código):
         - 4401: sem sessão, ou a sessão acabou (conferida a cada minuto);
-        - 4404: o servidor não existe;
+        - 4404: o servidor não existe ou o id não é um UUID;
         - 4502: a máquina não responde.
 
         O painel deve reconectar sozinho com espera crescente.
@@ -464,6 +465,8 @@ paths:
         Lê o `whitelist.json` e o `white-list` do `server.properties` do servidor.
         Nas mudanças, com o servidor ligado, vale na hora por comando no console
         (`whitelist reload`, `on` ou `off`); desligado, a API grava os arquivos.
+        As mudanças de um mesmo servidor entram numa fila, uma por vez: duas ao mesmo
+        tempo não se atropelam.
       x-status: implementado
       responses:
         "200": { description: Lista, content: { application/json: { schema: { $ref: "#/components/schemas/Allowlist" } } } }
