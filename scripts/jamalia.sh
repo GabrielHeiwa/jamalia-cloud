@@ -59,6 +59,9 @@ Opções
   --apagar-dados       com desinstalar: apaga também o banco, a pasta do Wings gravada no .env
                        (só se tiver a marca desta instalação) e o .env
   --confirmar NOME     confirma a desinstalação sem perguntar (NOME = prefixo)
+
+Só a cópia que instalou (a mesma pasta do repositório e o mesmo .env) sobe, desce, mostra
+ou desinstala a instalação. O registro fica em ~/.local/state/jamalia/instalacoes/<prefixo>.
 EOF
 }
 
@@ -149,12 +152,36 @@ todos_os_jogos() {
 wings_instalado() { [[ -f "$(pasta_wings)/config.yml" ]]; }
 
 # Marca gravada pelo instalar na pasta do Wings: o desinstalar --apagar-dados só apaga a pasta
-# que tem a marca com o prefixo desta instalação.
+# que tem a marca com o prefixo desta instalação. Pasta que já existia com arquivos não ganha marca.
 MARCA=.jamalia-instalacao
 
-# A instalação com este prefixo é esta mesma? Só quando o .env já tem a senha do banco (o
-# .env.example copiado à mão vem sem ela) e os containers com as duas labels foram subidos
-# desta pasta (label do Compose com a pasta de origem). Sem containers, vale o .env.
+pasta_vazia() {
+  local f
+  for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    [[ ! -e "$f" && ! -L "$f" ]] || return 1
+  done
+}
+
+# Registro da dona de cada prefixo: o .env e a pasta do repositório que instalaram. Fica fora do
+# repositório e dos containers, então vale mesmo com a instalação descida (sem containers). Só sai
+# com desinstalar --apagar-dados.
+REGISTROS="${XDG_STATE_HOME:-$HOME/.local/state}/jamalia/instalacoes"
+registro() { printf '%s/%s' "$REGISTROS" "$(instancia)"; }
+esta_copia() {
+  local d
+  d="$(cd "$(dirname "$ENV_FILE")" 2>/dev/null && pwd -P)" || d="$(dirname "$ENV_FILE")"
+  printf 'env=%s/%s\nraiz=%s\n' "$d" "${ENV_FILE##*/}" "$(cd "$RAIZ" && pwd -P)"
+}
+gravar_registro() {
+  (umask 077 && mkdir -p "$REGISTROS" && esta_copia >"$(registro)")
+}
+
+# A instalação com este prefixo é desta cópia? Só quando:
+# - o .env já tem a senha do banco (o .env.example copiado à mão vem sem ela);
+# - os containers com as duas labels foram subidos desta pasta (label do Compose com a pasta);
+# - o registro do prefixo aponta para este .env e esta pasta. Sem registro (instalação feita
+#   antes dele, ou à mão), só se houver containers desta pasta, ou nada com as duas labels:
+#   volume sem containers é de uma instalação descida, e outra cópia não a assume.
 instalacao_desta_pasta() {
   [[ -n "$(env_get JAMALIA_DB_PASSWORD)" ]] || return 1
   local f=() p fisica
@@ -163,6 +190,21 @@ instalacao_desta_pasta() {
   while IFS= read -r p || [[ -n "$p" ]]; do
     [[ -z "$p" || "$p" == "$RAIZ" || "$p" == "$fisica" ]] || return 1
   done < <(docker ps -a "${f[@]}" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)
+  if [[ -f "$(registro)" ]]; then
+    [[ "$(cat "$(registro)")" == "$(esta_copia)" ]]
+    return
+  fi
+  [[ -n "$(ids_do_jamalia ps -a 2>/dev/null)" || -z "$(ids_do_jamalia volume ls 2>/dev/null)" ]]
+}
+
+# subir, descer, estado e desinstalar: só na cópia dona da instalação, antes de qualquer ação.
+exige_dona() {
+  exige_env
+  instalacao_desta_pasta && return 0
+  msg "Esta cópia não é a dona da instalação '$(instancia)': ela foi instalada de outra pasta ou" >&2
+  msg "com outro .env, ou este .env não veio do instalar. Rode o comando na cópia que instalou," >&2
+  msg "com o .env dela. Se essa instalação não existe mais, veja o registro $(registro)." >&2
+  erro "Nada foi alterado."
 }
 
 # --- Checagens (E1-03) ------------------------------------------------------------------
@@ -232,7 +274,7 @@ verificar() {
     # outra instalação já nesta máquina.
     if instalacao_desta_pasta; then
       NOSSA=sim
-    elif [[ -n "$(ids_do_jamalia ps -a)$(ids_do_jamalia volume ls)" ]]; then
+    elif [[ -f "$(registro)" || -n "$(ids_do_jamalia ps -a)$(ids_do_jamalia volume ls)" ]]; then
       if [[ -f "$ENV_FILE" ]]; then
         faltas+=("O prefixo '$(instancia)' do $ENV_FILE já é de outra instalação nesta máquina (de outra pasta ou outro .env). Troque o JAMALIA_INSTANCE nesse arquivo ou use um .env novo com --env e --prefixo NOME.")
       else
@@ -336,8 +378,14 @@ instalar() {
     erro "A pasta do Wings $dir é da instalação '$marca'. Use outra com --pasta-wings DIR. Nada foi alterado."
   verificar
   gerar_env
-  [[ -d "$dir" ]] || (umask 077 && mkdir -p "$dir")
-  [[ -n "$marca" ]] || instancia >"$dir/$MARCA"
+  gravar_registro
+  if [[ -z "$marca" && -d "$dir" ]] && ! pasta_vazia "$dir"; then
+    msg "A pasta do Wings $dir já existia com arquivos: não marquei como desta instalação."
+    msg "O desinstalar --apagar-dados não vai apagá-la; o que for do Jamalia, apague à mão."
+  else
+    [[ -d "$dir" ]] || (umask 077 && mkdir -p "$dir")
+    [[ -n "$marca" ]] || instancia >"$dir/$MARCA"
+  fi
   msg "Subindo banco, API e painel (a primeira vez demora alguns minutos)..."
   compose up -d --build
   esperar_api
@@ -362,7 +410,7 @@ instalar() {
 # --- Subir, descer e estado (E1-01) -------------------------------------------------------
 
 subir() {
-  exige_env
+  exige_dona
   compose up -d
   if wings_instalado; then compose_wings up -d; fi
   esperar_api
@@ -370,7 +418,7 @@ subir() {
 }
 
 descer() {
-  exige_env
+  exige_dona
   if wings_instalado; then compose_wings down; fi
   # Para os jogos depois do Wings: ele guarda que estavam ligados e os liga de novo no subir.
   local ids
@@ -384,7 +432,7 @@ descer() {
 }
 
 estado() {
-  exige_env
+  exige_dona
   compose ps
   if wings_instalado; then compose_wings ps; fi
   local ids=() id f=()
@@ -437,6 +485,7 @@ remover_ids() {
 desinstalar() {
   exige_env
   validar
+  exige_dona
   # Só a pasta gravada no .env desta instalação: --pasta-wings não vale aqui.
   [[ -z "${OPC[JAMALIA_WINGS_DIR]:-}" ]] ||
     erro "O desinstalar usa só a pasta do Wings gravada em $ENV_FILE. Tire o --pasta-wings. Nada foi removido."
@@ -463,7 +512,7 @@ desinstalar() {
         msg "Para terminar, o dono da máquina roda: sudo rm -rf -- '$dir'"
       fi
     fi
-    rm -f -- "$ENV_FILE"
+    rm -f -- "$ENV_FILE" "$(registro)"
     msg "Instalação $inst removida, com o banco e o .env$([[ -d "$dir" ]] || printf ' e a pasta do Wings')."
   else
     msg "Instalação $inst removida. Ficaram guardados:"
