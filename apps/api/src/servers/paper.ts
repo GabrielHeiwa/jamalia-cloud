@@ -54,22 +54,41 @@ export function javaFor(minimum: number): number | null {
 }
 
 let cache: { at: number; base: string; versions: MinecraftVersion[] } | null = null;
+// Quantas versões o catálogo consulta ao mesmo tempo na API do Paper.
+const PARALLEL = 8;
 
-/** Versões estáveis com Java disponível, da mais nova para a mais antiga (ordem da API). */
+/** Aplica `fn` a cada item, com no máximo `limit` chamadas ao mesmo tempo, mantendo a ordem. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    for (let i = next++; i < items.length; i = next++) results[i] = await fn(items[i] as T);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+/**
+ * Versões finais com Java disponível e build estável, da mais nova para a mais antiga (ordem da API).
+ * Uma versão nova costuma ter só builds de teste (ALPHA ou BETA) por semanas; ela só entra quando o
+ * build mais novo for estável, que é o mesmo que `latestBuild` exige para criar o servidor.
+ */
 export async function listVersions(baseUrl: string): Promise<MinecraftVersion[]> {
   if (cache && cache.base === baseUrl && Date.now() - cache.at < CACHE_MS) return cache.versions;
   const body = (await getJson(`${baseUrl}/v3/projects/paper/versions`)) as {
     versions?: { version?: { id?: unknown; java?: { version?: { minimum?: unknown } } } }[];
   } | null;
-  const versions: MinecraftVersion[] = [];
+  const candidates: MinecraftVersion[] = [];
   for (const item of body?.versions ?? []) {
     const id = item.version?.id;
     const minimum = item.version?.java?.version?.minimum;
     // Versões que pedem Java 8 ou 11 (1.16 e anteriores) podem não abrir no Java 17; ficam de fora.
     if (typeof id !== "string" || !STABLE.test(id) || typeof minimum !== "number" || minimum < 16) continue;
     const javaVersion = javaFor(minimum);
-    if (javaVersion !== null) versions.push({ version: id, javaVersion });
+    if (javaVersion !== null) candidates.push({ version: id, javaVersion });
   }
+  const builds = await mapLimit(candidates, PARALLEL, (c) => latestBuild(baseUrl, c.version));
+  const versions = candidates.filter((_, i) => builds[i] !== null);
   cache = { at: Date.now(), base: baseUrl, versions };
   return versions;
 }

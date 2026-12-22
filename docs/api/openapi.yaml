@@ -198,6 +198,11 @@ paths:
     get:
       tags: [Servidores]
       summary: Versões do Minecraft Java com Paper disponíveis para criar servidor
+      description: >-
+        Só versões finais (sem pre, rc ou snapshot) cujo build mais novo no Paper é estável (`STABLE`).
+        Versões que só têm builds de teste (`ALPHA` ou `BETA`) ficam de fora até sair um estável,
+        porque `POST /servers` recusa essas versões com `versao_indisponivel`. O painel marca a
+        primeira da lista.
       x-status: implementado
       responses:
         "200":
