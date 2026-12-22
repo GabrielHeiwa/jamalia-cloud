@@ -33,7 +33,13 @@ Numa máquina Linux (ou Ubuntu no WSL) com Docker e Docker Compose v2, na pasta 
 
 3. Abra o painel (http://localhost:8120) e crie a conta do dono com o código de instalação: `grep ^JAMALIA_SETUP_TOKEN= .env | cut -d= -f2`.
 
-4. Ligue esta máquina ao painel seguindo [Ligar uma máquina](#ligar-uma-máquina-wings).
+4. Ligue esta máquina ao painel. O script pede a senha do dono sem mostrar, cadastra a máquina, salva o `config.yml` na pasta do Wings e sobe o Wings:
+
+   ```bash
+   scripts/jamalia.sh wings --usuario dono --endereco IP-DA-MAQUINA
+   ```
+
+   O `--endereco` é o IP que os jogadores usam para entrar (padrão: 127.0.0.1, só esta máquina).
 
 Depois: `scripts/jamalia.sh subir`, `descer` e `estado`. Para remover: `scripts/jamalia.sh desinstalar` remove containers, redes e imagens desta instalação e guarda banco, mundos salvos e `.env`. Com `--apagar-dados`, apaga também esses dados.
 
@@ -41,6 +47,7 @@ Depois: `scripts/jamalia.sh subir`, `descer` e `estado`. Para remover: `scripts/
 - **O que o script toca:** só o que leva as duas labels desta instalação (`io.jamalia.managed=true` e `io.jamalia.instance=<prefixo>`). Ele nunca roda `prune` e não mexe em outros projetos.
 - **Rede:** o script não abre portas no roteador nem no firewall. Isso fica com você.
 - **sudo:** o script não usa. Quando falta algo que pede sudo (por exemplo, acesso ao Docker), ele para e mostra o comando para o dono da máquina rodar.
+- **Wings em outra máquina:** copie o repositório para lá e rode `scripts/jamalia.sh wings --config config.yml` com o arquivo baixado em Máquinas. Hoje o painel só liga o Wings da própria máquina (sem HTTPS, a API fica em 127.0.0.1). Então o script confere se alcança o painel e, se não alcançar, para sem instalar nada.
 
 ## Subir local no WSL (sem o script)
 

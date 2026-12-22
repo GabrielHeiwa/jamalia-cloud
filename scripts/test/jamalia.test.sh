@@ -13,7 +13,7 @@ BIN="$TMP/bin"
 LOG="$TMP/chamadas.log"
 mkdir -p "$BIN"
 
-for t in bash awk sed od tr head tail df stat id mktemp chmod mv cp mkdir rm cat grep dirname sleep cut; do
+for t in bash awk sed od tr head tail df stat id mktemp chmod mv cp mkdir rm cat grep dirname sleep cut jq; do
   ln -s "$(command -v "$t")" "$BIN/$t"
 done
 falso() {
@@ -25,12 +25,34 @@ DOCKER_FALSO='
 case "$1 ${2:-}" in
   "info "*) [[ -z "${FAKE_DOCKER_INFO_ERRO:-}" ]] || { echo "$FAKE_DOCKER_INFO_ERRO" >&2; exit 1; }; echo 27.5.1 ;;
   "compose version") [[ -z "${FAKE_SEM_COMPOSE:-}" ]] || exit 1; echo "Docker Compose version v2.30.0" ;;
+  "network inspect") exit 1 ;;
   "ps "* | "volume ls" | "network ls" | "image ls")
     if [[ " $* " == *" -q "* ]]; then printf "%s" "${FAKE_IDS:-}"; else printf "%s" "${FAKE_PORTS:-}"; fi ;;
 esac'
 falso docker "$DOCKER_FALSO"
 falso ss 'printf "%s" "${FAKE_SS:-}"'
-falso curl 'exit 0'
+# curl falso: a API desta instalação responde; endereços de fora só com FAKE_REMOTO_OK.
+falso curl '
+saida="" url="" corpo=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+  -o) saida="$2" && shift 2 ;;
+  --data-binary) corpo=1 && shift 2 ;;
+  -b | -c | -m | -w | -X | -H) shift 2 ;;
+  -*) shift ;;
+  *) url="$1" && shift ;;
+  esac
+done
+((corpo == 0)) || { cat >>"$FAKE_CORPOS"; echo >>"$FAKE_CORPOS"; }
+case "$url" in
+*/api/v1/health) exit 0 ;;
+*/api/v1/auth/login) code="${FAKE_LOGIN:-200}" resp="{}" ;;
+*/api/v1/machines) code="${FAKE_CADASTRO:-201}" resp="$(cat "$FAKE_RESPOSTA")" ;;
+*/api/v1/machines/*) code=200 resp="{\"status\":\"online\"}" ;;
+*) [[ -n "${FAKE_REMOTO_OK:-}" ]] || exit 6; exit 0 ;;
+esac
+[[ -z "$saida" ]] || printf "%s" "$resp" >"$saida"
+printf "%s" "$code"'
 falso sudo 'echo "sudo $*" >>"$FAKE_PROIBIDO"'
 touch "$TMP/docker.sock"
 
@@ -55,9 +77,17 @@ roda() {
   shift
   : >"$LOG"
   RC=0
+  : >"$CORPOS"
   env -i PATH="$BIN" HOME="$TMP/home" USER=teste FAKE_LOG="$LOG" FAKE_PROIBIDO="$TMP/proibido" JAMALIA_MEMINFO="$TMP/meminfo" \
+    FAKE_CORPOS="$CORPOS" FAKE_RESPOSTA="$TMP/resposta.json" \
     JAMALIA_DOCKER_SOCK="$TMP/docker.sock" JAMALIA_MIN_DISK_MB=1 JAMALIA_ESPERA_API_S=2 "${vars[@]}" \
-    bash "$SCRIPT" "$@" >"$TMP/saida" 2>&1 </dev/null || RC=$?
+    bash "$SCRIPT" "$@" >"$TMP/saida" 2>&1 <"${ENTRADA:-/dev/null}" || RC=$?
+}
+CORPOS="$TMP/corpos.log"
+# config_wings <prefixo> <porta wings> <porta sftp> <pasta>: config.yml como o painel gera.
+config_wings() {
+  printf 'token: "token-da-maquina-123"\napi:\n  port: %s\nsystem:\n  root_directory: "%s"\n  sftp:\n    bind_port: %s\n' "$2" "$4" "$3"
+  printf 'docker:\n  network:\n    name: "%s-wings"\nremote: "http://%s-api:3000"\n' "$1" "$1"
 }
 memoria() { printf 'MemTotal: 16000000 kB\nMemAvailable: %s kB\n' "$1" >"$TMP/meminfo"; }
 mkdir -p "$TMP/home"
@@ -147,6 +177,43 @@ roda -- subir --env "$ENV"
 espera "subir sobe painel e Wings" bash -c "grep -q 'docker-compose.yml up -d' '$LOG' && grep -q 'docker-compose.wings.yml up -d' '$LOG'"
 roda -- estado --env "$ENV"
 espera "estado mostra jogos e API" bash -c "grep -q 'Servidores de jogo' '$TMP/saida' && grep -q 'API: respondendo' '$TMP/saida'"
+
+echo "E1-02: ligar o Wings"
+roda -- wings --env "$ENV2"
+espera "sem --usuario: explica" tem "$TMP/saida" "Diga o usuário do dono com --usuario NOME"
+config_wings teste-y 18141 12023 "$TMP/wings2" >"$TMP/config-y.yml"
+jq -n --rawfile c "$TMP/config-y.yml" '{machine: {id: "m1"}, wingsConfig: $c}' >"$TMP/resposta.json"
+printf 'senha-do-dono-456\n' >"$TMP/senha"
+ENTRADA="$TMP/senha" roda -- wings --env "$ENV2" --usuario dono --nome "Casa" --endereco 192.168.0.10
+espera "cadastra a máquina e liga o Wings" test "$RC" -eq 0
+espera "config.yml na pasta do Wings, só para o dono (600)" test "$(stat -c %a "$TMP/wings2/config.yml" 2>/dev/null)" = 600
+espera "a senha vai pela entrada do curl, não por argumento" bash -c "grep -q senha-do-dono-456 '$CORPOS' && ! grep -q senha-do-dono-456 '$LOG'"
+espera "o token da máquina não aparece na saída" nao_tem "$TMP/saida" "token-da-maquina-123"
+espera "cadastra com o Wings desta instalação, portas e pasta" bash -c "jq -e 'select(.wingsHost == \"teste-y-wings\" and .wingsPort == 18141 and .sftpPort == 12023 and .name == \"Casa\" and .address == \"192.168.0.10\" and .dataDir == \"$TMP/wings2\")' '$CORPOS' >/dev/null"
+espera "sobe o Wings com o .env desta instalação" tem "$LOG" "docker compose --project-directory $RAIZ --env-file $ENV2 -f $RAIZ/docker-compose.wings.yml up -d"
+espera "espera a máquina responder" tem "$TMP/saida" "Máquina 'Casa' respondendo ao painel"
+rm "$TMP/wings2/config.yml"
+ENTRADA="$TMP/senha" roda FAKE_CADASTRO=409 -- wings --env "$ENV2" --usuario dono
+espera "nome repetido: explica como seguir" tem "$TMP/saida" "Já existe uma máquina chamada 'Esta máquina'"
+ENTRADA="$TMP/senha" roda FAKE_LOGIN=401 -- wings --env "$ENV2" --usuario dono
+espera "senha errada: explica e não sobe nada" bash -c "grep -q 'Confira usuário e senha' '$TMP/saida' && ! grep -q 'wings.yml up' '$LOG'"
+config_wings teste-y 18999 12023 "$TMP/wings2" >"$TMP/config-errado.yml"
+roda -- wings --env "$ENV2" --config "$TMP/config-errado.yml"
+espera "--config com portas de outra instalação é recusado" tem "$TMP/saida" "não batem com as desta instalação"
+roda -- wings --env "$ENV2" --config "$TMP/config-y.yml"
+espera "--config certo: copia e sobe o Wings" bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG' && test \"\$(stat -c %a '$TMP/wings2/config.yml')\" = 600"
+
+ENV3="$TMP/remota.env"
+config_wings teste-r 18142 12024 "$TMP/wings-r" >"$TMP/config-r.yml"
+roda -- wings --env "$ENV3" --config "$TMP/config-r.yml"
+espera "outra máquina sem alcançar o painel: para e explica" bash -c "test $RC -ne 0 && grep -q 'não alcança o painel em http://teste-r-api:3000' '$TMP/saida'"
+espera "outra máquina sem alcançar o painel: nada instalado" bash -c "test ! -e '$ENV3' && ! grep -q compose '$LOG'"
+roda FAKE_REMOTO_OK=1 -- wings --env "$ENV3" --config "$TMP/config-r.yml"
+espera "outra máquina: instala só o Wings" bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG' && ! grep -q 'docker-compose.yml' '$LOG'"
+espera "outra máquina: .env só do Wings, sem senhas do painel" bash -c "grep -qx JAMALIA_SO_WINGS=true '$ENV3' && grep -qx JAMALIA_DB_PASSWORD= '$ENV3' && grep -qx JAMALIA_INSTANCE=teste-r '$ENV3'"
+espera "outra máquina: rede criada com as duas labels" tem "$LOG" "docker network create --label io.jamalia.managed=true --label io.jamalia.instance=teste-r teste-r-internal"
+roda -- desinstalar --env "$ENV3" --apagar-dados --confirmar teste-r
+espera "outra máquina: desinstala só o Wings" bash -c "test $RC -eq 0 && grep -q 'wings.yml down' '$LOG' && ! grep -q 'docker-compose.yml' '$LOG' && test ! -e '$ENV3'"
 
 echo "Desinstalar"
 roda -- desinstalar --env "$ENV"
