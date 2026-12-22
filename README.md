@@ -2,7 +2,7 @@
 
 Painel para gerenciar servidores de jogos, com revisões, ambientes, logs, editor de arquivos e monitoramento de longo prazo em um só lugar.
 
-**Situação:** etapa 1 em construção. Já sobem o banco, a API com o login do dono e o painel web. A tela Máquinas já usa a API real; os servidores ainda são simulados no navegador, até a API ter essas rotas.
+**Situação:** etapa 1 em construção. Já sobem o banco, a API com o login do dono e o painel web. Máquinas e servidores usam a API real: criar, aceitar a EULA, ligar, console, arquivos e jogadores.
 
 ## Estrutura
 
@@ -143,7 +143,7 @@ pnpm --filter @jamalia/web dev        # http://localhost:8120
 ./scripts/e2e-web.sh                  # depois de "pnpm build": testes do painel no navegador
 ```
 
-O painel repassa `/api/v1/*` para a API: navegador e API ficam no mesmo endereço e o cookie de sessão funciona sem CORS. Com `JAMALIA_WEB_SIMULADO=false` no `.env` (ou `NEXT_PUBLIC_JAMALIA_SIMULADO=false` fora do Docker), os servidores passam a usar as rotas reais da API. A tela Máquinas usa sempre a API real.
+O painel repassa `/api/v1/*` para a API: navegador e API ficam no mesmo endereço e o cookie de sessão funciona sem CORS. Não há mais modo simulado: todas as telas usam as rotas reais. Para o console funcionar, o endereço do painel precisa estar em `JAMALIA_PANEL_ORIGINS`.
 
 Mudou o `apps/api/src/db/schema.ts`? Gere a migração com `pnpm --filter @jamalia/api db:generate`. A API aplica as migrações sozinha ao iniciar.
 
@@ -172,4 +172,4 @@ O trabalho sai de uma branch própria e entra por PR na `dev`. A `main` guarda a
 
 ### Console do servidor
 
-O navegador abre `/api/v1/servers/{serverId}/console` em ws ou wss na origem do painel. O servidor standalone do Next encaminha o Upgrade pela mesma regra de `src/proxy.ts` usada no HTTP, para `JAMALIA_API_URL`. A API precisa validar a origem do painel e a sessão antes de aceitar. O modo padrão simula o canal no navegador. Para testar a rota com uma API compatível, gere o build com `NEXT_PUBLIC_JAMALIA_SIMULADO=false`.
+O navegador abre `/api/v1/servers/{serverId}/console` em ws ou wss na origem do painel. O servidor standalone do Next encaminha o Upgrade pela mesma regra de `src/proxy.ts` usada no HTTP, para `JAMALIA_API_URL`. A API precisa validar a origem do painel e a sessão antes de aceitar.

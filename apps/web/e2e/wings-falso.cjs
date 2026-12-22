@@ -1,17 +1,163 @@
-// Wings de mentira para o e2e: responde só às duas rotas que o painel consulta a cada 10 s.
-// A prova com o Wings de verdade fica no PR (evidências). Uso: node e2e/wings-falso.cjs <porta>
+// Wings de mentira para o e2e, com as rotas e respostas do Wings 1.0.0 que a API usa: estado da
+// máquina, criar, instalar (avisando o painel em /api/remote, como o Wings faz), ligar, desligar,
+// reiniciar, gravar arquivo e apagar. Também faz o papel da API do Paper (versões e build), para o
+// teste não depender da internet. Fica só em e2e/: não entra na imagem de produção.
+// A prova com o Wings e o Paper de verdade fica nas evidências do PR.
+// Uso: node e2e/wings-falso.cjs <porta>
+//   POST /e2e/config   recebe o config.yml baixado no painel (endereço do painel e token da máquina)
+//   GET  /e2e/pedidos  lista, em ordem, o que a API pediu (criar, gravar, ligar, desligar, apagar)
 const http = require("node:http");
 
 const GB = 1024 ** 3;
-const respostas = {
+const ESPERA_MS = 2_500;
+const sistema = {
   "/api/system": { version: "1.0.0-e2e" },
   "/api/system/utilization": { memory_total: 16 * GB, disk_total: 200 * GB, disk_used: 40 * GB },
 };
+// Mesmo formato da Fill v3 (https://fill.papermc.io), com um link no domínio oficial.
+const hash = "0123456789abcdef".repeat(4);
+const paper = {
+  "/v3/projects/paper/versions": {
+    versions: [{ version: { id: "1.21.4", java: { version: { minimum: 21 } } } }],
+  },
+  "/v3/projects/paper/versions/1.21.4/builds/latest": {
+    id: 232,
+    channel: "STABLE",
+    downloads: {
+      "server:default": {
+        url: `https://fill-data.papermc.io/v1/objects/${hash}/paper-1.21.4-232.jar`,
+        checksums: { sha256: hash },
+      },
+    },
+  },
+};
+
+let painel = null; // { remote, tokenId, token } do config.yml
+const pedidos = [];
+const servidores = new Map(); // uuid -> { state, timers }
+
+const json = (res, status, body) =>
+  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+const ler = (req) =>
+  new Promise((ok) => {
+    const partes = [];
+    req.on("data", (p) => partes.push(p)).on("end", () => ok(Buffer.concat(partes).toString("utf8")));
+  });
+
+/** Chamada do Wings para o painel, com "Bearer <token_id>.<token>" como o Wings real. */
+async function avisar(caminho, body) {
+  if (!painel) return null;
+  return fetch(`${painel.remote}/api/remote/servers/${caminho}`, {
+    method: body ? "POST" : "GET",
+    headers: {
+      authorization: `Bearer ${painel.tokenId}.${painel.token}`,
+      accept: "application/json",
+      ...(body ? { "content-type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  }).catch(() => null);
+}
+
+function mudar(uuid, state) {
+  const s = servidores.get(uuid);
+  if (!s) return;
+  const previous_state = s.state;
+  s.state = state;
+  void avisar(`${uuid}/container/status`, { data: { previous_state, new_state: state } });
+}
+
+/** Passos com tempo, como o container levando alguns segundos para ligar ou desligar. */
+function seguir(uuid, passos) {
+  const s = servidores.get(uuid);
+  for (const t of s.timers) clearTimeout(t);
+  s.timers = [];
+  let at = 0;
+  for (const [state, espera] of passos) {
+    at += espera;
+    s.timers.push(setTimeout(() => mudar(uuid, state), at));
+  }
+}
+
+async function instalar(uuid, ligar) {
+  // O Wings real busca a configuração e o script antes de instalar.
+  const config = await avisar(uuid);
+  const ok = config?.status === 200 && (await config.json()).settings?.uuid === uuid;
+  await avisar(`${uuid}/install`, { successful: ok, reinstall: false });
+  if (ok && ligar)
+    seguir(uuid, [
+      ["starting", 0],
+      ["running", ESPERA_MS],
+    ]);
+}
+
+async function api(req, res, url) {
+  const auth = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
+  if (!auth) return json(res, 401, { errors: [{ code: "HttpForbidden", status: "401" }] });
+  if (painel && auth !== painel.token)
+    return json(res, 403, { errors: [{ code: "HttpForbidden", status: "403" }] });
+  if (req.method === "GET" && sistema[url.pathname]) return json(res, 200, sistema[url.pathname]);
+
+  if (req.method === "POST" && url.pathname === "/api/servers") {
+    const { uuid, start_on_completion } = JSON.parse(await ler(req));
+    pedidos.push({ acao: "criar", uuid, ligarAoInstalar: start_on_completion === true });
+    servidores.set(uuid, { state: "offline", timers: [] });
+    setTimeout(() => void instalar(uuid, start_on_completion === true), 3_000);
+    return res.writeHead(202).end();
+  }
+  const m = /^\/api\/servers\/([0-9a-f-]{36})(\/power|\/files\/write)?$/.exec(url.pathname);
+  const s = m && servidores.get(m[1]);
+  if (!s) return json(res, 404, { errors: [{ code: "ServerNotFound", status: "404" }] });
+  const uuid = m[1];
+  if (req.method === "GET" && !m[2]) return json(res, 200, { state: s.state, is_suspended: false });
+  if (req.method === "POST" && m[2] === "/power") {
+    const { action } = JSON.parse(await ler(req));
+    pedidos.push({ acao: "energia", uuid, action });
+    if (action === "start")
+      seguir(uuid, [
+        ["starting", 0],
+        ["running", ESPERA_MS],
+      ]);
+    else if (action === "stop")
+      seguir(uuid, [
+        ["stopping", 0],
+        ["offline", ESPERA_MS],
+      ]);
+    else if (action === "restart")
+      seguir(uuid, [
+        ["stopping", 0],
+        ["offline", ESPERA_MS],
+        ["starting", 0],
+        ["running", ESPERA_MS],
+      ]);
+    return res.writeHead(202).end();
+  }
+  if (req.method === "POST" && m[2] === "/files/write") {
+    const texto = await ler(req);
+    const arquivo = (url.searchParams.get("file") ?? "").replace(/^\//, "");
+    pedidos.push({ acao: "gravar", uuid, arquivo, eula: /^eula=true$/m.test(texto) });
+    return res.writeHead(204).end();
+  }
+  if (req.method === "DELETE" && !m[2]) {
+    for (const t of s.timers) clearTimeout(t);
+    servidores.delete(uuid);
+    pedidos.push({ acao: "apagar", uuid });
+    return res.writeHead(204).end();
+  }
+  return json(res, 404, { errors: [{ code: "NotFound", status: "404" }] });
+}
 
 http
-  .createServer((req, res) => {
-    const body = respostas[req.url];
-    if (!body || !req.headers.authorization?.startsWith("Bearer ")) return res.writeHead(404).end();
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  .createServer(async (req, res) => {
+    const url = new URL(req.url, "http://wings");
+    if (req.method === "GET" && paper[url.pathname]) return json(res, 200, paper[url.pathname]);
+    if (req.method === "POST" && url.pathname === "/e2e/config") {
+      const yml = await ler(req);
+      const campo = (nome) => new RegExp(`^\\s*${nome}: "(.*)"$`, "m").exec(yml)?.[1] ?? "";
+      painel = { remote: campo("remote"), tokenId: campo("token_id"), token: campo("token") };
+      return res.writeHead(204).end();
+    }
+    if (req.method === "GET" && url.pathname === "/e2e/pedidos") return json(res, 200, pedidos);
+    if (url.pathname.startsWith("/api/")) return api(req, res, url);
+    return json(res, 404, { errors: [{ code: "NotFound", status: "404" }] });
   })
   .listen(Number(process.argv[2]), "127.0.0.1");

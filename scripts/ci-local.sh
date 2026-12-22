@@ -38,4 +38,7 @@ DATABASE_URL="postgres://jamalia:${password}@127.0.0.1:${port}/jamalia_test" pnp
 echo "==> Painel de ponta a ponta (Playwright)"
 scripts/e2e-web.sh
 
+echo "==> Contrato do painel com a API (console, arquivos e jogadores)"
+(cd apps/web && node e2e/contrato.cjs)
+
 echo "==> Tudo verde"
