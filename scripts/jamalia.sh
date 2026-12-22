@@ -42,6 +42,7 @@ NOME_MAQUINA="Esta máquina"
 ENDERECO="127.0.0.1"
 MAQUINA_ID=""
 SESSAO=""
+LOGADO=0
 NOSSA=nao
 
 uso() {
@@ -444,7 +445,12 @@ usar_config() {
   [[ "$(yaml_valor port "$arq")" == "$(cfg JAMALIA_WINGS_PORT)" && "$(yaml_valor bind_port "$arq")" == "$(cfg JAMALIA_WINGS_SFTP_PORT)" ]] ||
     erro "As portas do $arq não batem com as desta instalação (Wings $(cfg JAMALIA_WINGS_PORT), SFTP $(cfg JAMALIA_WINGS_SFTP_PORT))."
   [[ "$(yaml_valor root_directory "$arq")" == "$dir" ]] || erro "A pasta no $arq não é $dir. Cadastre a máquina com essa pasta."
+  local marca
+  marca="$(cat "$dir/$MARCA" 2>/dev/null || true)"
+  [[ -z "$marca" || "$marca" == "$(instancia)" ]] ||
+    erro "A pasta do Wings $dir é da instalação '$marca'. Nada foi alterado."
   [[ -d "$dir" ]] || (umask 077 && mkdir -p "$dir")
+  [[ -n "$marca" ]] || instancia >"$dir/$MARCA"
   (umask 077 && cp "$arq" "$dir/config.yml.novo")
   mv "$dir/config.yml.novo" "$dir/config.yml"
 }
@@ -470,12 +476,13 @@ cadastrar_maquina() {
   code="$(U="$USUARIO" S="$senha" jq -n '{username: env.U, password: env.S}' | api POST /auth/login -)"
   senha=""
   [[ "$code" == 2?? ]] || erro "Não consegui entrar no painel como $USUARIO (resposta $code). Confira usuário e senha."
+  LOGADO=1
   code="$(N="$NOME_MAQUINA" A="$ENDERECO" H="$(instancia)-wings" WP="$(cfg JAMALIA_WINGS_PORT)" SP="$(cfg JAMALIA_WINGS_SFTP_PORT)" \
     D="$(pasta_wings)" jq -n '{name: env.N, address: env.A, wingsHost: env.H, wingsPort: (env.WP | tonumber),
       sftpPort: (env.SP | tonumber), dataDir: env.D}' | api POST /machines -)"
   case "$code" in
   201) ;;
-  409) erro "Já existe uma máquina chamada '$NOME_MAQUINA'. Use outro --nome, ou baixe o config.yml dela em Máquinas e rode: scripts/jamalia.sh wings --config ARQUIVO" ;;
+  409) erro "Já existe uma máquina chamada '$NOME_MAQUINA'. Use outro --nome, ou baixe o config.yml dela em Máquinas e rode: scripts/jamalia.sh wings --env $ENV_FILE --config ARQUIVO" ;;
   *) erro "O painel recusou o cadastro (resposta $code): $(jq -r '.message // empty' "$SESSAO/resp" 2>/dev/null)" ;;
   esac
   MAQUINA_ID="$(jq -r .machine.id "$SESSAO/resp")"
@@ -483,6 +490,12 @@ cadastrar_maquina() {
   : >"$SESSAO/resp"
   usar_config "$SESSAO/config.yml"
   msg "Máquina '$NOME_MAQUINA' cadastrada. O config.yml (tem o token da máquina) está em $(pasta_wings), só para o seu usuário."
+}
+
+# Na saída, com ou sem erro: encerra a sessão do dono no painel e apaga a pasta temporária.
+encerrar_sessao() {
+  if ((LOGADO)); then api POST /auth/logout >/dev/null; fi
+  rm -rf "$SESSAO"
 }
 
 esperar_maquina() {
@@ -534,7 +547,7 @@ wings() {
   validar
   so_wings || esperar_api
   SESSAO="$(mktemp -d)"
-  trap 'rm -rf "$SESSAO"' EXIT
+  trap encerrar_sessao EXIT
   if [[ -n "$CONFIG" ]]; then
     usar_config "$CONFIG"
   elif ! wings_instalado; then

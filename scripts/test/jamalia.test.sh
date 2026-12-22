@@ -49,6 +49,7 @@ done
 case "$url" in
 */api/v1/health) exit 0 ;;
 */api/v1/auth/login) code="${FAKE_LOGIN:-200}" resp="{}" ;;
+*/api/v1/auth/logout) code=204 resp="" ;;
 */api/v1/machines) code="${FAKE_CADASTRO:-201}" resp="$(cat "$FAKE_RESPOSTA")" ;;
 */api/v1/machines/*) code=200 resp="{\"status\":\"online\"}" ;;
 *) [[ -n "${FAKE_REMOTO_OK:-}" ]] || exit 6; exit 0 ;;
@@ -155,6 +156,7 @@ espera "pasta do Wings criada só para o dono (700)" test "$(stat -c %a "$TMP/wi
 espera "sobe com o .env desta instalação" tem "$LOG" "docker compose --project-directory $RAIZ --env-file $ENV -f $RAIZ/docker-compose.yml up -d --build"
 espera "mostra o endereço do painel" tem "$TMP/saida" "Painel: http://localhost:18120"
 espera "diz que não mexe em roteador nem firewall" tem "$TMP/saida" "não abre portas no roteador nem no firewall"
+espera "a dica do comando wings repete o --env" tem "$TMP/saida" "scripts/jamalia.sh wings --env $ENV --usuario NOME"
 
 antes="$(grep -E '^JAMALIA_(DB_PASSWORD|SETUP_TOKEN|SECRET_KEY)=' "$ENV")"
 roda -- instalar --env "$ENV"
@@ -220,16 +222,25 @@ espera "o token da máquina não aparece na saída" nao_tem "$TMP/saida" "token-
 espera "cadastra com o Wings desta instalação, portas e pasta" bash -c "jq -e 'select(.wingsHost == \"teste-y-wings\" and .wingsPort == 18141 and .sftpPort == 12023 and .name == \"Casa\" and .address == \"192.168.0.10\" and .dataDir == \"$TMP/wings2\")' '$CORPOS' >/dev/null"
 espera "sobe o Wings com o .env desta instalação" tem "$LOG" "docker compose --project-directory $RAIZ --env-file $ENV2 -f $RAIZ/docker-compose.wings.yml up -d"
 espera "espera a máquina responder" tem "$TMP/saida" "Máquina 'Casa' respondendo ao painel"
+espera "encerra a sessão do dono no painel no fim" tem "$LOG" "http://127.0.0.1:18131/api/v1/auth/logout"
 rm "$TMP/wings2/config.yml"
 ENTRADA="$TMP/senha" roda FAKE_CADASTRO=409 -- wings --env "$ENV2" --usuario dono
 espera "nome repetido: explica como seguir" tem "$TMP/saida" "Já existe uma máquina chamada 'Esta máquina'"
+espera "nome repetido: a dica repete o --env" tem "$TMP/saida" "scripts/jamalia.sh wings --env $ENV2 --config ARQUIVO"
+espera "nome repetido: encerra a sessão do dono mesmo com erro" tem "$LOG" "/api/v1/auth/logout"
 ENTRADA="$TMP/senha" roda FAKE_LOGIN=401 -- wings --env "$ENV2" --usuario dono
 espera "senha errada: explica e não sobe nada" bash -c "grep -q 'Confira usuário e senha' '$TMP/saida' && ! grep -q 'wings.yml up' '$LOG'"
+espera "senha errada: sem sessão aberta, não chama a saída" nao_tem "$LOG" "/api/v1/auth/logout"
 config_wings teste-y 18999 12023 "$TMP/wings2" >"$TMP/config-errado.yml"
 roda -- wings --env "$ENV2" --config "$TMP/config-errado.yml"
 espera "--config com portas de outra instalação é recusado" tem "$TMP/saida" "não batem com as desta instalação"
 roda -- wings --env "$ENV2" --config "$TMP/config-y.yml"
 espera "--config certo: copia e sobe o Wings" bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG' && test \"\$(stat -c %a '$TMP/wings2/config.yml')\" = 600"
+falso docker 'printf "projeto=%s %s\n" "${COMPOSE_PROJECT_NAME:-}" "$*" >>"$FAKE_LOG"'"$DOCKER_FALSO"
+roda JAMALIA_INSTANCE=outra COMPOSE_PROJECT_NAME=outra -- wings --env "$ENV2" --config "$TMP/config-y.yml"
+espera "wings com JAMALIA_INSTANCE e COMPOSE_PROJECT_NAME no terminal: o projeto do Wings é o do .env" \
+  bash -c "grep -qE '^projeto=teste-y-wings compose .*wings.yml up -d' '$LOG' && ! grep -qE '^projeto=outra' '$LOG'"
+falso docker "$DOCKER_FALSO"
 
 ENV3="$TMP/remota.env"
 config_wings teste-r 18142 12024 "$TMP/wings-r" >"$TMP/config-r.yml"
@@ -240,8 +251,10 @@ roda FAKE_REMOTO_OK=1 -- wings --env "$ENV3" --config "$TMP/config-r.yml"
 espera "outra máquina: instala só o Wings" bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG' && ! grep -q 'docker-compose.yml' '$LOG'"
 espera "outra máquina: .env só do Wings, sem senhas do painel" bash -c "grep -qx JAMALIA_SO_WINGS=true '$ENV3' && grep -qx JAMALIA_DB_PASSWORD= '$ENV3' && grep -qx JAMALIA_INSTANCE=teste-r '$ENV3'"
 espera "outra máquina: rede criada com as duas labels" tem "$LOG" "docker network create --label io.jamalia.managed=true --label io.jamalia.instance=teste-r teste-r-internal"
+espera "outra máquina: grava a marca da instalação na pasta do Wings" grep -qx teste-r "$TMP/wings-r/.jamalia-instalacao"
 roda -- desinstalar --env "$ENV3" --apagar-dados --confirmar teste-r
 espera "outra máquina: desinstala só o Wings" bash -c "test $RC -eq 0 && grep -q 'wings.yml down' '$LOG' && ! grep -q 'docker-compose.yml' '$LOG' && test ! -e '$ENV3'"
+espera "outra máquina: --apagar-dados apaga a pasta do Wings, que tem a marca" test ! -e "$TMP/wings-r"
 
 echo "Desinstalar"
 roda -- desinstalar --env "$ENV"
@@ -281,6 +294,11 @@ echo "Pasta do Wings, jogos antigos e reinstalar"
 espera "instalar grava a marca da instalação na pasta do Wings" grep -qx teste-x "$TMP/wings/.jamalia-instalacao"
 roda -- instalar --env "$ENV2" --pasta-wings "$TMP/wings"
 espera "instalar recusa a pasta do Wings de outra instalação" bash -c "test $RC -ne 0 && grep -q \"é da instalação 'teste-x'\" '$TMP/saida'"
+config_wings teste-y 18141 12023 "$TMP/wings" >"$TMP/config-y-x.yml"
+sed -i "s|^JAMALIA_WINGS_DIR=.*|JAMALIA_WINGS_DIR=$TMP/wings|" "$ENV2"
+roda -- wings --env "$ENV2" --config "$TMP/config-y-x.yml"
+espera "wings --config recusa a pasta do Wings de outra instalação" \
+  bash -c "test $RC -ne 0 && grep -q \"é da instalação 'teste-x'\" '$TMP/saida' && ! grep -q 'wings.yml up' '$LOG'"
 sed -i "s|^JAMALIA_WINGS_DIR=.*|JAMALIA_WINGS_DIR=$TMP/outra-pasta|" "$ENV2"
 roda -- desinstalar --env "$ENV2" --apagar-dados --confirmar teste-y
 espera "desinstalar --apagar-dados não apaga a pasta do .env sem a marca da instalação" \

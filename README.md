@@ -39,7 +39,7 @@ Numa máquina Linux (ou Ubuntu no WSL) com Docker e Docker Compose v2, na pasta 
    scripts/jamalia.sh wings --usuario dono --endereco IP-DA-MAQUINA
    ```
 
-   O `--endereco` é o IP que os jogadores usam para entrar (padrão: 127.0.0.1, só esta máquina).
+   O `--endereco` é o IP que os jogadores usam para entrar (padrão: 127.0.0.1, só esta máquina). Se instalou com outro `--env`, repita o mesmo `--env` aqui. Com `JAMALIA_GAME_BIND_IP=127.0.0.1` no `.env`, o Wings 1.0.0 publica a porta do jogo no endereço interno da rede do Docker (por exemplo, `172.30.0.1`), e não em `127.0.0.1`: também só esta máquina entra, mas por esse endereço. O nome do container de cada jogo é o id do servidor, sem o prefixo; o script acha os jogos pelas labels.
 
 Depois: `scripts/jamalia.sh subir`, `descer` e `estado` (os três enxergam os servidores de jogo pela label da instalação). Para remover: `scripts/jamalia.sh desinstalar` remove containers, redes e imagens desta instalação e guarda banco, mundos salvos e `.env`. Com `--apagar-dados`, apaga também esses dados; a pasta do Wings só sai se for a gravada no `.env` e tiver a marca `.jamalia-instalacao` criada pelo `instalar`. As imagens do Wings, do Java dos jogos e do banco ficam no Docker (cerca de 1 GB), porque outras instalações podem usá-las. Rodar o `instalar` de novo depois de um `desinstalar` sem `--apagar-dados` religa o Wings junto.
 
