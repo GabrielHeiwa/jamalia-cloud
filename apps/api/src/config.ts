@@ -14,6 +14,14 @@ export interface Config {
   /** Rede Docker onde o Wings coloca os servidores de jogo. */
   wingsNetwork: string;
   wingsHost: string;
+  /** API de downloads do Paper (Fill v3). Nos testes, aponta para um servidor falso. */
+  paperApiUrl: string;
+  /** API de contas da Mojang, que dá o UUID pelo nome do jogador (E1-13). Nos testes, um servidor falso. */
+  mojangApiUrl: string;
+  /** IP da máquina onde a porta do jogo abre. 0.0.0.0 deixa os amigos entrarem (E1-12). */
+  gameBindIp: string;
+  /** Endereços do painel no navegador. O console só aceita WebSocket aberto por eles (ou pelo próprio endereço da API). */
+  panelOrigins: string[];
 }
 
 type Env = Record<string, string | undefined>;
@@ -52,7 +60,34 @@ export function loadConfig(env: Env = process.env): Config {
     wingsPanelUrl: env.WINGS_PANEL_URL?.trim() || "http://api:3000",
     wingsHost: env.WINGS_HOST?.trim() || "127.0.0.1",
     wingsNetwork: env.WINGS_NETWORK?.trim() || "jamalia-wings",
+    paperApiUrl: (env.PAPER_API_URL?.trim() || "https://fill.papermc.io").replace(/\/+$/, ""),
+    mojangApiUrl: (env.MOJANG_API_URL?.trim() || "https://api.mojang.com").replace(/\/+$/, ""),
+    gameBindIp: ipv4(env, "GAME_BIND_IP", "0.0.0.0"),
+    panelOrigins: origins(env, "PANEL_ORIGINS", "http://localhost:8120,http://127.0.0.1:8120"),
   };
+}
+
+function ipv4(env: Env, name: string, fallback: string): string {
+  const value = env[name]?.trim() || fallback;
+  if (!/^(\d{1,3})(\.\d{1,3}){3}$/.test(value) || value.split(".").some((part) => Number(part) > 255)) {
+    throw new Error(`Variável de ambiente ${name} precisa ser um IPv4, como 0.0.0.0`);
+  }
+  return value;
+}
+
+function origins(env: Env, name: string, fallback: string): string[] {
+  const list = (env[name]?.trim() || fallback).split(",").map((item) => item.trim().replace(/\/+$/, ""));
+  for (const item of list) {
+    let valid = false;
+    try {
+      valid = new URL(item).origin === item;
+    } catch {}
+    if (!valid)
+      throw new Error(
+        `Variável de ambiente ${name} precisa ser uma lista de endereços como http://localhost:8120`,
+      );
+  }
+  return list;
 }
 
 function secretKey(env: Env): Buffer | null {

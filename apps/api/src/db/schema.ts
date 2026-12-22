@@ -53,3 +53,40 @@ export const machines = infra.table("machines", {
   diskFreeMb: integer("disk_free_mb"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const serverStates = [
+  "installing",
+  "install_failed",
+  "offline",
+  "starting",
+  "running",
+  "stopping",
+] as const;
+
+export const servers = infra.table(
+  "servers",
+  {
+    /** Também é o nome do container no Wings; precisa ser UUID v4. */
+    id: uuid("id").primaryKey().defaultRandom(),
+    machineId: uuid("machine_id")
+      .notNull()
+      .references(() => machines.id, { onDelete: "restrict" }),
+    name: text("name").notNull().unique(),
+    minecraftVersion: text("minecraft_version").notNull(),
+    /** Build do Paper fixado na criação, com o SHA-256 que a instalação confere. */
+    paperBuild: integer("paper_build").notNull(),
+    jarUrl: text("jar_url").notNull(),
+    jarSha256: text("jar_sha256").notNull(),
+    /** Imagem do Java fixada por digest. */
+    image: text("image").notNull(),
+    memoryMb: integer("memory_mb").notNull(),
+    port: integer("port").notNull(),
+    /** Último estado que o Wings informou. */
+    state: text("state", { enum: serverStates }).notNull().default("installing"),
+    /** E1-08: só o dono aceita a EULA; sem aceite o servidor não liga. */
+    eulaAcceptedAt: timestamp("eula_accepted_at", { withTimezone: true }),
+    eulaAcceptedBy: uuid("eula_accepted_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("servers_machine_port").on(table.machineId, table.port)],
+);
