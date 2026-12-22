@@ -194,6 +194,27 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/MachineSetupUnavailable" }
+  /machines/{machineId}/free-port:
+    parameters: [{ $ref: "#/components/parameters/MachineId" }]
+    get:
+      tags: [Máquinas]
+      operationId: suggestPort
+      summary: Sugere a primeira porta livre para um servidor novo nesta máquina
+      description: |
+        Procura a partir de `FIRST_GAME_PORT` (padrão 25565), nas 100 portas seguintes, a primeira
+        que nenhum servidor do painel usa, que não é a do Wings nem a do SFTP e, se `PORT_CHECK_HOST`
+        estiver definido, em que nenhum outro programa da máquina ouve por TCP.
+      x-status: implementado
+      responses:
+        "200":
+          description: Porta sugerida
+          content:
+            application/json:
+              schema: { type: object, required: [port], properties: { port: { type: integer, minimum: 1024, maximum: 65535 } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`sem_porta_livre`: nenhuma porta livre na faixa procurada", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /catalog/minecraft-versions:
     get:
       tags: [Servidores]
@@ -230,7 +251,8 @@ paths:
         A instalação roda em segundo plano: o servidor nasce com `state: installing`
         e o progresso aparece no console. O servidor roda numa imagem fixada por digest,
         com limite de memória e só a porta do jogo aberta (no IP `JAMALIA_GAME_BIND_IP`
-        do `.env`, padrão `0.0.0.0`). A lista de jogadores permitidos já nasce ligada (E1-13).
+        do `.env`, padrão `0.0.0.0`). O Wings sempre abre essa porta em TCP e UDP; o
+        Minecraft Java usa só a TCP. A lista de jogadores permitidos já nasce ligada (E1-13).
 
         EULA do Minecraft (https://aka.ms/MinecraftEULA, E1-08): o painel nunca aceita
         pelo dono.
@@ -258,7 +280,7 @@ paths:
         "400": { description: "`dados_invalidos` ou `versao_indisponivel` (versão fora do catálogo)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { description: "`nao_encontrado`: a máquina não existe", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "409": { description: "`nome_em_uso`, `porta_em_uso` ou `memoria_insuficiente` na máquina escolhida", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`nome_em_uso` ou `memoria_insuficiente` na máquina escolhida; `porta_em_uso` quando outro servidor do painel tem a porta ou quando outro programa da máquina já ouve nela (conferido por TCP em `PORT_CHECK_HOST`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { description: "`maquina_indisponivel` ou `paper_indisponivel`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { $ref: "#/components/responses/MachineSetupUnavailable" }
   /servers/{serverId}:
