@@ -23,6 +23,7 @@ Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta
    cp .env.example .env
    sed -i "s/^JAMALIA_DB_PASSWORD=.*/JAMALIA_DB_PASSWORD=$(openssl rand -hex 24)/" .env
    sed -i "s/^JAMALIA_SETUP_TOKEN=.*/JAMALIA_SETUP_TOKEN=$(openssl rand -hex 24)/" .env
+   sed -i "s/^JAMALIA_SECRET_KEY=.*/JAMALIA_SECRET_KEY=$(openssl rand -hex 32)/" .env
    ```
 
 2. Suba o banco, a API e o painel. As portas ficam no `.env` (painel na 8120, API na 8130 e banco na 5440, só nesta máquina):
@@ -59,6 +60,45 @@ sed -i -e "s/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=jamalia-teste/" \
   -e "s/^JAMALIA_WEB_PORT=.*/JAMALIA_WEB_PORT=8121/" \
   -e "s/^JAMALIA_API_PORT=.*/JAMALIA_API_PORT=8131/" -e "s/^JAMALIA_DB_PORT=.*/JAMALIA_DB_PORT=5441/" .env
 ```
+
+## Ligar uma máquina (Wings)
+
+Use o [Wings do Pelican v1.0.0](https://github.com/pelican/wings/releases/tag/v1.0.0). O Compose fixa a imagem oficial por digest. A [CVE-2026-52855](https://github.com/advisories/GHSA-pfvc-3p5h-x7h6) descreve uma exposição no Pterodactyl. O [código desta versão do Pelican](https://github.com/pelican/wings/blob/v1.0.0/parser/parser.go#L519-L554) fornece aos modelos apenas a interface de rede do Docker, sem o token. Confira os [avisos do projeto](https://github.com/pelican/wings/security) antes de atualizar.
+
+> **Atenção** O socket do Docker (`/var/run/docker.sock`) dá ao Wings amplo controle da máquina, mesmo rodando sem root. Trate o `config.yml` como senha. Use só em uma máquina de confiança. Até haver HTTPS, o painel fala com o Wings local pela rede Docker e as portas publicadas ficam em `127.0.0.1`.
+
+O exemplo usa a instalação padrão, `jq` e o `cookies.txt` da sessão do dono criada acima. Para outra instância, ajuste prefixo, pasta, porta da API e as duas portas do Wings nos comandos e no `.env`. Cada instância precisa de pasta própria. Se já tinha um `.env`, adicione os campos novos de `.env.example`, gere a chave de 32 bytes uma única vez e recrie a API com o Compose. Guarde a `JAMALIA_SECRET_KEY` original. Sem ela o painel não recupera os tokens.
+
+1. Prepare uma pasta nova na sua conta do WSL. Use o mesmo caminho dentro e fora do container, sem espaços.
+
+   ```bash
+   DIR="$HOME/jamalia-wings"
+   mkdir -m 700 "$DIR"
+   sed -i -e "s#^JAMALIA_WINGS_DIR=.*#JAMALIA_WINGS_DIR=$DIR#" \
+     -e "s/^JAMALIA_UID=.*/JAMALIA_UID=$(id -u)/" -e "s/^JAMALIA_GID=.*/JAMALIA_GID=$(id -g)/" \
+     -e "s/^JAMALIA_DOCKER_GID=.*/JAMALIA_DOCKER_GID=$(stat -c %g /var/run/docker.sock)/" .env
+   ```
+
+2. Cadastre a máquina e salve a configuração sem imprimir o token. `wingsHost` deve ser o nome interno `<prefixo>-wings`. `address` é o endereço de jogo. Use duas portas diferentes.
+
+   ```bash
+   (set -eo pipefail
+    umask 077
+    test ! -e "$DIR/config.yml"
+    jq -nc --arg dataDir "$DIR" '{name:"WSL", address:"127.0.0.1", wingsHost:"jamalia-wings", wingsPort:8140, sftpPort:2022, dataDir:$dataDir}' |
+      curl -fsS -b cookies.txt -H 'content-type: application/json' -d @- http://localhost:8130/api/v1/machines |
+      jq -er '.wingsConfig // empty' > "$DIR/config.tmp"
+    mv "$DIR/config.tmp" "$DIR/config.yml")
+   ```
+
+3. Suba o Wings e consulte a lista. Se necessário, repita o último comando depois de 10 segundos.
+
+   ```bash
+   docker compose -f docker-compose.wings.yml up -d
+   curl -fsS -b cookies.txt http://localhost:8130/api/v1/machines | jq '.machines[] | {name,status,lastSeenAt,wingsVersion}'
+   ```
+
+O painel consulta o Wings a cada 10 segundos. A máquina fica `online` até passar 30 segundos sem resposta. Sem jogos, o Wings lê o arquivo local, busca uma lista vazia em `GET /api/remote/servers` e chama `POST /api/remote/servers/reset`. Para baixar o mesmo arquivo novamente, use `GET /api/v1/machines/{id}/wings-config` com a sessão do dono. Desça o Wings antes do painel com `docker compose -f docker-compose.wings.yml down`.
 
 ## Desenvolvimento
 

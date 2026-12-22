@@ -5,3 +5,6 @@ coverage/
 .env.*
 !.env.example
 *.log
+cookies.txt
+maquina.json
+config.yml

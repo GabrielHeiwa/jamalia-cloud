@@ -29,7 +29,7 @@ const UserResponse = Type.Object({ user: UserBody });
 // Limite contra tentativas repetidas de senha, por IP.
 const rateLimit = { max: 10, timeWindow: "1 minute" };
 
-function sameSecret(a: string, b: string): boolean {
+export function sameSecret(a: string, b: string): boolean {
   const digest = (value: string) => createHash("sha256").update(value).digest();
   return timingSafeEqual(digest(a), digest(b));
 }
@@ -103,7 +103,7 @@ export const authRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> =
       config: { rateLimit },
       schema: {
         body: Type.Object({
-          username: Type.String({ maxLength: 64 }),
+          username: Type.String({ maxLength: 64, pattern: "^[^\\x00]*$" }),
           password: Type.String({ maxLength: 256 }),
         }),
         response: { 200: UserResponse, 401: ErrorBody },

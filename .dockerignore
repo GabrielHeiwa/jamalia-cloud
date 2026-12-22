@@ -1,3 +1,6 @@
+cookies.txt
+maquina.json
+config.yml
 **/node_modules
 **/dist
 .git
