@@ -3,3 +3,6 @@
 .git
 .env
 .env.*
+**/.next
+**/test-results
+**/playwright-report

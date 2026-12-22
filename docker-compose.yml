@@ -1,4 +1,4 @@
-# Jamalia Cloud: banco e API.
+# Jamalia Cloud: banco, API e painel web.
 # Tudo o que o sistema cria leva o prefixo da instância (JAMALIA_INSTANCE, padrão "jamalia")
 # e a label io.jamalia.managed=true, para o Jamalia nunca mexer no que é de outros projetos.
 # Com outro prefixo e outras portas, duas instalações rodam na mesma máquina sem colidir.
@@ -51,6 +51,25 @@ services:
     # O painel fica só nesta máquina (127.0.0.1); na internet só abre a porta do jogo.
     ports:
       - "127.0.0.1:${JAMALIA_API_PORT:-8130}:3000"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      labels: *labels
+      args:
+        NEXT_PUBLIC_JAMALIA_SIMULADO: ${JAMALIA_WEB_SIMULADO:-true}
+    image: ${JAMALIA_INSTANCE:-jamalia}-web:dev
+    container_name: ${JAMALIA_INSTANCE:-jamalia}-web
+    restart: unless-stopped
+    labels: *labels
+    depends_on: [api]
+    environment:
+      # O painel repassa /api/v1/* para a API pela rede interna: navegador e API ficam no mesmo endereço.
+      JAMALIA_API_URL: http://api:3000
+    networks: [internal]
+    ports:
+      - "127.0.0.1:${JAMALIA_WEB_PORT:-8120}:3000"
 
 volumes:
   postgres-data:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Roda as mesmas verificações do CI nesta máquina: formatação, tipos, build e testes.
+# Roda as mesmas verificações do CI nesta máquina: formatação, tipos, build, testes e e2e do painel.
 # Sobe um PostgreSQL temporário só para os testes e apaga apenas ele no final.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -31,5 +31,8 @@ port="$(docker port "$container" 5432/tcp | head -1 | cut -d: -f2)"
 
 echo "==> Testes"
 DATABASE_URL="postgres://jamalia:${password}@127.0.0.1:${port}/jamalia_test" pnpm test
+
+echo "==> Painel de ponta a ponta (Playwright)"
+scripts/e2e-web.sh
 
 echo "==> Tudo verde"

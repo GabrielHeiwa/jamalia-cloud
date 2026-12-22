@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Testes de ponta a ponta do painel (Playwright) contra a API real.
+# Sobe um PostgreSQL temporário, a API e o painel em portas livres desta máquina e apaga só o que criou.
+# Antes rode "pnpm build". Capturas e vídeos ficam em apps/web/test-results.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+container="jamalia-e2e-postgres-$$"
+password="$(openssl rand -hex 16)"
+setup_token="$(openssl rand -hex 24)"
+pids=()
+free_port() { python3 -c "import socket; s=socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1])"; }
+wait_http() { for _ in $(seq 60); do curl -fs -o /dev/null "$1" && return 0; sleep 1; done; echo "Não respondeu: $1" >&2; return 1; }
+
+cleanup() {
+  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  docker rm -f "$container" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+echo "==> PostgreSQL temporário ($container)"
+docker run -d --rm --quiet --name "$container" --label io.jamalia.managed=true --label io.jamalia.purpose=e2e \
+  -e POSTGRES_USER=jamalia -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=jamalia_e2e \
+  -p 127.0.0.1::5432 postgres:17-alpine >/dev/null
+until docker exec "$container" pg_isready -U jamalia -d jamalia_e2e >/dev/null 2>&1; do sleep 1; done
+db_port="$(docker port "$container" 5432/tcp | head -1 | cut -d: -f2)"
+
+api_port="$(free_port)"
+echo "==> API em 127.0.0.1:$api_port"
+DATABASE_URL="postgres://jamalia:${password}@127.0.0.1:${db_port}/jamalia_e2e" SETUP_TOKEN="$setup_token" \
+  API_HOST=127.0.0.1 API_PORT="$api_port" LOG_LEVEL=warn node apps/api/dist/server.js &
+pids+=($!)
+wait_http "http://127.0.0.1:$api_port/api/v1/health"
+
+web_port="$(free_port)"
+echo "==> Painel em localhost:$web_port"
+# Mesmo servidor da imagem Docker (output standalone), que precisa dos arquivos estáticos ao lado.
+standalone=apps/web/.next/standalone
+rm -rf "$standalone/apps/web/.next/static" && cp -r apps/web/.next/static "$standalone/apps/web/.next/static"
+JAMALIA_API_URL="http://127.0.0.1:$api_port" HOSTNAME=127.0.0.1 PORT="$web_port" node "$standalone/apps/web/server.js" &
+pids+=($!)
+wait_http "http://127.0.0.1:$web_port/entrar"
+
+echo "==> Playwright"
+cd apps/web
+JAMALIA_E2E_URL="http://localhost:$web_port" JAMALIA_E2E_SETUP_TOKEN="$setup_token" pnpm exec playwright test "$@"

@@ -1,0 +1,71 @@
+/* Peças comuns às telas do painel. */
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.header > :first-child {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.name {
+  display: grid;
+  gap: 2px;
+}
+
+.name a,
+.name strong {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.name a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.name span {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.empty {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-7) var(--space-6);
+}
+
+.empty p {
+  max-width: 60ch;
+  color: var(--ink-2);
+}
+
+.skeletonRow td {
+  padding: var(--space-4);
+}
+
+.skeletonStack {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.error {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.errorText {
+  display: flex;
+  gap: var(--space-3);
+}
