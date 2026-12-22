@@ -209,6 +209,12 @@ describe("console ao vivo", () => {
     expect(await openConsole().closed).toBe(4502);
   });
 
+  it("id com 36 traços fecha com 4404, sem erro 500", async () => {
+    expect(await openConsole("-".repeat(36)).closed).toBe(4404);
+    expect(await openConsole("g".repeat(8) + randomUUID().slice(8)).closed).toBe(4404);
+    expect(upgrades).toEqual([]);
+  });
+
   it("recusa abrir o console de outro site", async () => {
     const socket = new WebSocket(`${apiUrl.replace("http", "ws")}/api/v1/servers/${serverId}/console`, {
       headers: { origin: "https://site-malicioso.test", cookie: `${SESSION_COOKIE}=${cookie}` },
