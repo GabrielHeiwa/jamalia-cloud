@@ -2,7 +2,7 @@
 
 Painel para gerenciar servidores de jogos, com revisões, ambientes, logs, editor de arquivos e monitoramento de longo prazo em um só lugar.
 
-**Situação:** etapa 1 em construção. Já sobem o banco e a API.
+**Situação:** etapa 1 em construção. Já sobem o banco e a API, com o login do dono.
 
 ## Estrutura
 
@@ -22,6 +22,7 @@ Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta
    ```bash
    cp .env.example .env
    sed -i "s/^JAMALIA_DB_PASSWORD=.*/JAMALIA_DB_PASSWORD=$(openssl rand -hex 24)/" .env
+   sed -i "s/^JAMALIA_SETUP_TOKEN=.*/JAMALIA_SETUP_TOKEN=$(openssl rand -hex 24)/" .env
    ```
 
 2. Suba o banco e a API. As portas ficam no `.env` (API na 8130 e banco na 5440, só nesta máquina):
@@ -31,7 +32,17 @@ Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta
    curl http://localhost:8130/api/v1/health   # {"status":"ok"}
    ```
 
-3. Para descer: `docker compose down`. Os dados ficam no volume `jamalia-postgres-data`. O `docker compose down -v` apaga o banco.
+3. Crie a conta do dono, uma única vez. O código de instalação está no `.env`:
+
+   ```bash
+   TOKEN=$(grep ^JAMALIA_SETUP_TOKEN= .env | cut -d= -f2)
+   curl -c cookies.txt -H 'content-type: application/json' \
+     -d "{\"setupToken\":\"$TOKEN\",\"username\":\"dono\",\"password\":\"troque-por-uma-senha-longa\"}" \
+     http://localhost:8130/api/v1/auth/setup
+   curl -b cookies.txt http://localhost:8130/api/v1/auth/me
+   ```
+
+4. Para descer: `docker compose down`. Os dados ficam no volume `jamalia-postgres-data`. O `docker compose down -v` apaga o banco.
 
 O Compose só cria o que leva o prefixo da instância (`jamalia-` por padrão) e a label `io.jamalia.managed=true`; nada de outros projetos é tocado.
 

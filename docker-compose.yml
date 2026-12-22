@@ -44,6 +44,8 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://jamalia:${JAMALIA_DB_PASSWORD}@postgres:5432/jamalia
+      SETUP_TOKEN: ${JAMALIA_SETUP_TOKEN:?defina JAMALIA_SETUP_TOKEN no arquivo .env}
+      COOKIE_SECURE: ${JAMALIA_COOKIE_SECURE:-true}
       LOG_LEVEL: ${JAMALIA_LOG_LEVEL:-info}
     networks: [internal]
     # O painel fica só nesta máquina (127.0.0.1); na internet só abre a porta do jogo.
