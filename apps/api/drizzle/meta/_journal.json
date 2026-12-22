@@ -15,6 +15,13 @@
       "when": 1797886320534,
       "tag": "0001_machines",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797901447872,
+      "tag": "0002_servers",
+      "breakpoints": true
     }
   ]
 }

@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { type TSchema, Type } from "@sinclair/typebox";
-import { asc, eq } from "drizzle-orm";
+import { asc, count, eq, sum } from "drizzle-orm";
 import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { machines } from "../db/schema.js";
+import { machines, servers } from "../db/schema.js";
 import { decryptSecret, encryptSecret } from "../machines/secret-box.js";
 import { wingsConfigYaml } from "../machines/wings-config.js";
 import { requireUser } from "./auth.js";
@@ -49,7 +49,13 @@ const Machine = Type.Object({
 });
 const Params = Type.Object({ machineId: Type.String({ format: "uuid" }) });
 
-function toMachine(row: MachineRow, now = Date.now()) {
+interface Usage {
+  memoryReservedMb: number;
+  serverCount: number;
+}
+const noUsage: Usage = { memoryReservedMb: 0, serverCount: 0 };
+
+function toMachine(row: MachineRow, usage: Usage = noUsage, now = Date.now()) {
   const online = row.lastSeenAt !== null && now - row.lastSeenAt.getTime() <= ONLINE_WINDOW_MS;
   return {
     id: row.id,
@@ -59,10 +65,9 @@ function toMachine(row: MachineRow, now = Date.now()) {
     lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
     wingsVersion: row.wingsVersion,
     memoryTotalMb: row.memoryTotalMb,
-    // Servidores de jogo chegam no próximo PR; até lá a máquina não tem nenhum.
-    memoryReservedMb: 0,
+    memoryReservedMb: usage.memoryReservedMb,
     diskFreeMb: row.diskFreeMb,
-    serverCount: 0,
+    serverCount: usage.serverCount,
     wingsHost: row.wingsHost,
     wingsPort: row.wingsPort,
     sftpPort: row.sftpPort,
@@ -80,6 +85,20 @@ export const machineRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
   app.decorateRequest("user", null);
   app.addHook("preHandler", requireUser(db));
 
+  /** Memória reservada (soma dos limites) e quantidade de servidores, por máquina. */
+  async function usageByMachine(machineId?: string) {
+    const rows = await db
+      .select({
+        machineId: servers.machineId,
+        memoryReservedMb: sum(servers.memoryMb).mapWith(Number),
+        serverCount: count(),
+      })
+      .from(servers)
+      .where(machineId ? eq(servers.machineId, machineId) : undefined)
+      .groupBy(servers.machineId);
+    return new Map(rows.map((row) => [row.machineId, row]));
+  }
+
   async function findMachine(id: string) {
     const [row] = await db.select().from(machines).where(eq(machines.id, id)).limit(1);
     return row;
@@ -89,8 +108,11 @@ export const machineRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     "/",
     { schema: { response: { 200: Type.Object({ machines: Type.Array(Machine) }), 401: ErrorBody } } },
     async () => {
-      const rows = await db.select().from(machines).orderBy(asc(machines.name));
-      return { machines: rows.map((row) => toMachine(row)) };
+      const [rows, usage] = await Promise.all([
+        db.select().from(machines).orderBy(asc(machines.name)),
+        usageByMachine(),
+      ]);
+      return { machines: rows.map((row) => toMachine(row, usage.get(row.id))) };
     },
   );
 
@@ -135,7 +157,7 @@ export const machineRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     async (request, reply) => {
       const row = await findMachine(request.params.machineId);
       if (!row) return apiError(reply, 404, "nao_encontrado", "Máquina não encontrada.");
-      return toMachine(row);
+      return toMachine(row, (await usageByMachine(row.id)).get(row.id));
     },
   );
 

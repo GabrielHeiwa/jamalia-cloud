@@ -52,6 +52,8 @@ services:
       WINGS_PANEL_URL: http://${JAMALIA_INSTANCE:-jamalia}-api:3000
       WINGS_HOST: ${JAMALIA_INSTANCE:-jamalia}-wings
       WINGS_NETWORK: ${JAMALIA_INSTANCE:-jamalia}-wings
+      # IP onde a porta do jogo abre na máquina (0.0.0.0 = aberta para a rede e a internet).
+      GAME_BIND_IP: ${JAMALIA_GAME_BIND_IP:-0.0.0.0}
     networks: [internal]
     # O painel fica só nesta máquina (127.0.0.1); na internet só abre a porta do jogo.
     ports:
