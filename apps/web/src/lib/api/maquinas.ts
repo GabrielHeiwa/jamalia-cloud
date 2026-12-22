@@ -3,7 +3,7 @@ import type { Machine, NewMachine } from "./tipos";
 
 const rota = (id: string) => `/machines/${encodeURIComponent(id)}`;
 
-/** Máquinas sempre pela API real (E1-06), mesmo com os servidores ainda simulados. */
+/** Máquinas pela API real (E1-06). */
 export const maquinas = {
   async list() {
     return (await request<{ machines: Machine[] }>("/machines")).machines;

@@ -3,7 +3,8 @@
 import { Check, CircleAlert, Copy, Play, RotateCw, Square } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AceitarEula } from "@/components/aceitar-eula";
 import { ErroAoCarregar } from "@/components/carregando";
 import { ConfirmarApagar } from "@/components/confirmar-apagar";
 import { ServerStatus } from "@/components/status";
@@ -16,7 +17,8 @@ import styles from "./servidor.module.css";
 
 const BUSY = new Set(["installing", "starting", "stopping"]);
 
-// E1-09: ligar, desligar e reiniciar, com o estado atual. Atualiza a cada 2 s.
+// E1-09: ligar, desligar e reiniciar, com o estado ao vivo do Wings. Atualiza a cada 2 s.
+// E1-08: se o servidor espera o aceite da EULA, a janela de aceite abre sozinha uma vez e no botão Ligar.
 export default function ServidorPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -27,15 +29,26 @@ export default function ServidorPage() {
   const [actionError, setActionError] = useState("");
   const [pending, setPending] = useState<PowerAction>();
   const [copied, setCopied] = useState(false);
+  const [eulaOpen, setEulaOpen] = useState(false);
+  const asked = useRef(false);
+  const awaitingEula = server?.state === "awaiting_eula";
+
+  useEffect(() => {
+    if (!awaitingEula || asked.current) return;
+    asked.current = true;
+    setEulaOpen(true);
+  }, [awaitingEula]);
 
   async function power(action: PowerAction) {
+    if (action === "start" && awaitingEula) return setEulaOpen(true);
     setPending(action);
     setActionError("");
     try {
       await api.power(id, action);
       await reload();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : "Não foi possível mudar o estado.");
+      if (err instanceof ApiError && err.code === "eula_pendente") setEulaOpen(true);
+      else setActionError(err instanceof ApiError ? err.message : "Não foi possível mudar o estado.");
     } finally {
       setPending(undefined);
     }
@@ -52,7 +65,7 @@ export default function ServidorPage() {
 
   const busy = BUSY.has(server.state) || pending !== undefined;
   const running = server.state === "running";
-  const address = server.joinAddress ?? `${machine?.address ?? "?"}:${server.port}`;
+  const address = server.joinAddress;
 
   return (
     <>
@@ -103,6 +116,23 @@ export default function ServidorPage() {
           Baixando e instalando o Paper {server.minecraftVersion}. Leva alguns minutos; depois é só ligar.
         </p>
       )}
+      {awaitingEula && (
+        <div className={`notice notice-info ${styles.eula}`}>
+          <CircleAlert />
+          <span>Instalado. Falta aceitar a EULA do Minecraft para ligar.</span>
+          <button type="button" className="btn" onClick={() => setEulaOpen(true)}>
+            Ler e aceitar
+          </button>
+        </div>
+      )}
+      <AceitarEula
+        open={eulaOpen}
+        onClose={() => setEulaOpen(false)}
+        onAccept={async () => {
+          await api.acceptEula(id);
+          await reload();
+        }}
+      />
 
       <Secoes id={id} />
       <section className={`panel ${styles.join}`} aria-labelledby="endereco">

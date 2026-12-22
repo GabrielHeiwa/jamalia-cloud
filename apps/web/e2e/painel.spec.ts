@@ -3,9 +3,16 @@ import { capturar } from "./capturar";
 import { maquinasReais } from "./maquinas";
 
 // Fluxo da etapa 1: criar a conta do dono, ver as máquinas, criar um servidor, ligar, desligar e apagar.
-// Login, conta e a tela Máquinas usam a API real. Servidores usam os dados simulados do navegador.
+// Tudo usa a API real; do outro lado dela fica o Wings de teste (e2e/wings-falso.cjs), que anota cada
+// pedido para o teste conferir o que a API mandou para a máquina.
 const dono = { username: "dono", password: "uma-senha-bem-longa-2026" };
 const setupToken = process.env.JAMALIA_E2E_SETUP_TOKEN ?? "";
+const wings = `http://127.0.0.1:${process.env.JAMALIA_E2E_WINGS_PORT}`;
+type Pedido = { acao: string; uuid: string; action?: string; arquivo?: string; eula?: boolean };
+async function pedidos(uuid: string) {
+  const todos = (await (await fetch(`${wings}/e2e/pedidos`)).json()) as Pedido[];
+  return todos.filter((p) => p.uuid === uuid);
+}
 
 test.describe.configure({ mode: "serial" });
 
@@ -53,7 +60,7 @@ test("primeiro uso: cria a conta do dono e entra", async ({ page }) => {
   await page.getByRole("button", { name: "Criar conta e entrar" }).click();
   await expect(page).toHaveURL(/\/servidores$/);
   await expect(page.getByRole("heading", { name: "Nenhum servidor ainda" })).toBeVisible();
-  await expect(page.getByTestId("aviso-simulado")).toBeVisible();
+  await expect(page.getByTestId("aviso-simulado")).toHaveCount(0);
   await capturar(page, "03-servidores-vazio");
 });
 
@@ -104,7 +111,7 @@ test("máquinas, criar servidor, ligar, reiniciar, desligar e apagar", async ({ 
   await expect(maquinas.filter({ hasText: "Máquina da sala" })).toContainText("Sem resposta");
   await capturar(page, "04-maquinas");
 
-  // E1-07 e E1-08: criar servidor. A EULA começa desmarcada e sem ela não dá para criar.
+  // E1-07 e E1-08: criar servidor. A EULA começa desmarcada; sem ela o servidor é criado, mas não liga.
   await page.getByRole("link", { name: "Servidores" }).click();
   await page.getByRole("link", { name: "Criar servidor" }).first().click();
   await expect(page.getByRole("heading", { name: "Criar servidor" })).toBeVisible();
@@ -113,23 +120,37 @@ test("máquinas, criar servidor, ligar, reiniciar, desligar e apagar", async ({ 
   await expect(eula).not.toBeChecked();
   await expect(page.getByRole("radio", { name: /Máquina da sala/ })).toBeDisabled();
   await page.getByLabel("Nome").fill("Mundo dos amigos");
-  await expect(criar).toBeDisabled();
+  await expect(page.getByTestId("endereco-previsto")).toContainText("203.0.113.10:25565");
   await capturar(page, "05-criar-servidor");
 
-  await eula.check();
   await expect(criar).toBeEnabled();
   await criar.click();
 
   // E1-09: página do servidor com o estado atual e ligar, desligar e reiniciar.
-  await expect(page).toHaveURL(/\/servidores\/[\w-]+$/);
+  await expect(page).toHaveURL(/\/servidores\/[0-9a-f-]{36}$/);
+  const uuid = page.url().split("/").pop() ?? "";
   const estado = page.locator("h1 + .status");
   await expect(estado).toHaveText("Instalando");
   await expect(page.getByTestId("endereco")).toHaveText("203.0.113.10:25565");
   await capturar(page, "06-servidor-instalando", { celular: false });
 
+  // E1-08: instalado sem o aceite, a janela pede a EULA. "Agora não" e Ligar não ligam o servidor.
+  const janela = page.getByRole("dialog", { name: "Aceitar a EULA do Minecraft?" });
+  await expect(estado).toHaveText("Aguardando EULA", { timeout: 15_000 });
+  await expect(janela).toBeVisible();
+  await capturar(page, "06b-janela-eula", { celular: false, inteira: false });
+  await janela.getByRole("button", { name: "Agora não" }).click();
+  await expect(janela).toBeHidden();
   const ligar = page.getByRole("button", { name: "Ligar", exact: true });
-  await expect(estado).toHaveText("Desligado", { timeout: 15_000 });
   await ligar.click();
+  await expect(janela).toBeVisible();
+  await janela.getByRole("button", { name: "Agora não" }).click();
+  await expect(estado).toHaveText("Aguardando EULA");
+  expect(await pedidos(uuid)).toEqual([{ acao: "criar", uuid, ligarAoInstalar: false }]);
+
+  await ligar.click();
+  await janela.getByRole("button", { name: "Aceito e quero ligar" }).click();
+  await expect(janela).toBeHidden();
   await expect(estado).toHaveText("Ligando");
   await expect(estado).toHaveText("Ligado", { timeout: 15_000 });
   await capturar(page, "07-servidor-ligado");
@@ -160,4 +181,14 @@ test("máquinas, criar servidor, ligar, reiniciar, desligar e apagar", async ({ 
   await confirmar.click();
   await expect(page).toHaveURL(/\/servidores$/);
   await expect(page.getByRole("heading", { name: "Nenhum servidor ainda" })).toBeVisible();
+
+  // O que a API pediu à máquina, em ordem: só liga depois de gravar o aceite no eula.txt.
+  expect(await pedidos(uuid)).toEqual([
+    { acao: "criar", uuid, ligarAoInstalar: false },
+    { acao: "gravar", uuid, arquivo: "eula.txt", eula: true },
+    { acao: "energia", uuid, action: "start" },
+    { acao: "energia", uuid, action: "restart" },
+    { acao: "energia", uuid, action: "stop" },
+    { acao: "apagar", uuid },
+  ]);
 });

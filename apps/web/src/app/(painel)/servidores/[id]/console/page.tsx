@@ -19,6 +19,9 @@ function Console({ id }: { id: string }) {
   const [lines, setLines] = useState<{ key: number; time: string; text: string }[]>([]);
   const log = useRef<HTMLDivElement>(null);
   const seguir = useRef(true);
+  // Onde o próprio painel deixou a rolagem: o evento de rolagem chega atrasado e, numa rajada de
+  // linhas, o fim já andou. Só para de seguir quando a pessoa sobe acima desse ponto.
+  const alvo = useRef(0);
   useEffect(() => {
     let key = 0;
     const connection = conectar(id, {
@@ -64,7 +67,10 @@ function Console({ id }: { id: string }) {
   }, [id, router]);
   const last = lines.at(-1);
   useEffect(() => {
-    if (last && seguir.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+    const el = log.current;
+    if (!last || !seguir.current || !el) return;
+    el.scrollTop = el.scrollHeight;
+    alvo.current = el.scrollTop;
   }, [last]);
   const pronto = !status && state === "running";
   return (
@@ -82,7 +88,8 @@ function Console({ id }: { id: string }) {
         ref={log}
         onScroll={(e) => {
           const el = e.currentTarget;
-          seguir.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          seguir.current =
+            el.scrollTop >= alvo.current - 2 || el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
       >
         {!last && <span className="muted">Aguardando mensagens…</span>}
