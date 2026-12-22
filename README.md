@@ -11,9 +11,36 @@ Painel para gerenciar servidores de jogos, com revisões, ambientes, logs, edito
 | `apps/api` | API em Node.js + TypeScript (Fastify, Drizzle e PostgreSQL) |
 | `apps/web` | Painel em Next.js + TypeScript (telas da etapa 1) |
 | `docs` | Requisitos e documentação |
-| `scripts` | `ci-local.sh` (formatação, tipos, build e testes) e `e2e-web.sh` (testes do painel no navegador) |
+| `scripts` | `jamalia.sh` (instala e opera o sistema), `ci-local.sh` (formatação, tipos, build e testes) e `e2e-web.sh` (testes do painel no navegador) |
 
-## Subir local no WSL
+## Instalar com o script
+
+Numa máquina Linux (ou Ubuntu no WSL) com Docker e Docker Compose v2, na pasta do repositório:
+
+1. Confira a máquina sem instalar nada. O script olha Docker, Compose, memória livre (3 GiB), disco (10 GiB) e as portas, e diz o que falta:
+
+   ```bash
+   scripts/jamalia.sh verificar
+   ```
+
+2. Instale. O script cria o `.env` com senhas e chaves novas (só o seu usuário lê, e elas não aparecem na tela) e sobe banco, API e painel:
+
+   ```bash
+   scripts/jamalia.sh instalar
+   ```
+
+   Guarde uma cópia da `JAMALIA_SECRET_KEY` do `.env` fora da máquina. Sem a chave original, o painel não fala mais com as máquinas e é preciso cadastrá-las de novo.
+
+3. Abra o painel (http://localhost:8120) e crie a conta do dono com o código de instalação: `grep ^JAMALIA_SETUP_TOKEN= .env | cut -d= -f2`.
+
+4. Ligue esta máquina ao painel seguindo [Ligar uma máquina](#ligar-uma-máquina-wings).
+
+- **Prefixo e portas:** `scripts/jamalia.sh instalar --prefixo teste --porta-web 18120 --porta-api 18130 --porta-banco 15440 --porta-wings 18140 --porta-sftp 12022 --env .env.teste` cria uma segunda instalação ao lado da primeira. Use o mesmo `--env` nos outros comandos. Veja todas as opções com `scripts/jamalia.sh --help`.
+- **O que o script toca:** só o que leva as duas labels desta instalação (`io.jamalia.managed=true` e `io.jamalia.instance=<prefixo>`). Ele nunca roda `prune` e não mexe em outros projetos.
+- **Rede:** o script não abre portas no roteador nem no firewall. Isso fica com você.
+- **sudo:** o script não usa. Quando falta algo que pede sudo (por exemplo, acesso ao Docker), ele para e mostra o comando para o dono da máquina rodar.
+
+## Subir local no WSL (sem o script)
 
 Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta do repositório.
 
