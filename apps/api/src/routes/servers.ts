@@ -90,7 +90,7 @@ function toServer(row: ServerRow, machine: Pick<MachineRow, "address">, live?: L
   };
 }
 
-const machineDown = (reply: FastifyReply) =>
+export const machineDown = (reply: FastifyReply) =>
   apiError(reply, 502, "maquina_indisponivel", "A máquina não respondeu. Confira se o Wings está ligado.");
 
 export const isLiveState = (value: unknown): value is LiveState =>
