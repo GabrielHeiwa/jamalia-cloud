@@ -26,14 +26,16 @@ until docker exec "$container" pg_isready -U jamalia -d jamalia_e2e >/dev/null 2
 db_port="$(docker port "$container" 5432/tcp | head -1 | cut -d: -f2)"
 
 wings_port="$(free_port)"
+api_port="$(free_port)"
+# O Wings de teste também responde como a API do Paper e avisa a API em /api/remote, como o Wings real.
 echo "==> Wings de teste em 127.0.0.1:$wings_port"
 node apps/web/e2e/wings-falso.cjs "$wings_port" &
 pids+=($!)
 
-api_port="$(free_port)"
 echo "==> API em 127.0.0.1:$api_port"
 DATABASE_URL="postgres://jamalia:${password}@127.0.0.1:${db_port}/jamalia_e2e" SETUP_TOKEN="$setup_token" \
   SECRET_KEY="$(openssl rand -hex 32)" WINGS_HOST=127.0.0.1 \
+  WINGS_PANEL_URL="http://127.0.0.1:$api_port" PAPER_API_URL="http://127.0.0.1:$wings_port" \
   API_HOST=127.0.0.1 API_PORT="$api_port" LOG_LEVEL=warn node apps/api/dist/server.js &
 pids+=($!)
 wait_http "http://127.0.0.1:$api_port/api/v1/health"

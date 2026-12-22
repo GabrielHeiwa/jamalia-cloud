@@ -40,6 +40,9 @@ export async function maquinasReais(page: Page, entrar: (page: Page) => Promise<
   // O token só vai para o arquivo: nada no armazenamento do navegador.
   const guardado = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
   expect(guardado).not.toContain(token);
+  // Como quem instala o Wings: o Wings de teste passa a usar esse config.yml para falar com a API.
+  const instalado = await fetch(`http://127.0.0.1:${wingsPort}/e2e/config`, { method: "POST", body: config });
+  expect(instalado.status).toBe(204);
 
   await page.getByRole("link", { name: "Ver a máquina" }).click();
   await expect(page.locator("h1 + .status")).toHaveText("Respondendo", { timeout: 25_000 });
