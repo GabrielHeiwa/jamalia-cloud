@@ -67,7 +67,13 @@ export function wingsServerConfig(server: ServerRow, config: Config) {
         PAPER_SHA256: server.jarSha256,
         EULA_ACCEPTED_AT: server.eulaAcceptedAt?.toISOString() ?? "",
       },
-      labels: { "io.jamalia.managed": "true", "io.jamalia.server": server.id },
+      // O Wings 1.0.0 dá ao container o nome do id do servidor (sem prefixo possível);
+      // a instalação dona do container fica nesta label.
+      labels: {
+        "io.jamalia.managed": "true",
+        "io.jamalia.instance": config.instance,
+        "io.jamalia.server": server.id,
+      },
       // Só a porta do jogo fica aberta (G-08).
       allocations: {
         force_outgoing_ip: false,

@@ -47,6 +47,8 @@ services:
       SETUP_TOKEN: ${JAMALIA_SETUP_TOKEN:?defina JAMALIA_SETUP_TOKEN no arquivo .env}
       COOKIE_SECURE: ${JAMALIA_COOKIE_SECURE:-true}
       LOG_LEVEL: ${JAMALIA_LOG_LEVEL:-info}
+      # Prefixo desta instalação: vai na label io.jamalia.instance de cada container de jogo.
+      INSTANCE: ${JAMALIA_INSTANCE:-jamalia}
       # Limites de cada container de jogo: CPU em % de um núcleo e disco em MiB.
       GAME_CPU_PERCENT: ${JAMALIA_GAME_CPU_PERCENT:-200}
       GAME_DISK_MB: ${JAMALIA_GAME_DISK_MB:-20480}
