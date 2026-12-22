@@ -34,7 +34,8 @@ services:
         target: ${JAMALIA_WINGS_DIR}
         bind: { create_host_path: false }
     networks: [panel, games]
-    # Só nesta máquina (127.0.0.1) enquanto não houver HTTPS.
+    # Só nesta máquina (127.0.0.1): o painel fala com este Wings pela rede interna. O Wings de
+    # outra máquina usa também o docker-compose.wings-remoto.yml, com HTTPS.
     ports:
       - "127.0.0.1:${JAMALIA_WINGS_PORT:-8140}:${JAMALIA_WINGS_PORT:-8140}"
       - "127.0.0.1:${JAMALIA_WINGS_SFTP_PORT:-2022}:${JAMALIA_WINGS_SFTP_PORT:-2022}"
