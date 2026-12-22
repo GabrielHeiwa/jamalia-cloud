@@ -14,11 +14,26 @@ const sistema = {
   "/api/system": { version: "1.0.0-e2e" },
   "/api/system/utilization": { memory_total: 16 * GB, disk_total: 200 * GB, disk_used: 40 * GB },
 };
-// Mesmo formato da Fill v3 (https://fill.papermc.io), com um link no domínio oficial.
+// Mesmo formato da Fill v3 (https://fill.papermc.io), com um link no domínio oficial. A versão mais
+// nova da lista só tem build de teste (ALPHA), como no Paper: o formulário não pode mostrá-la nem
+// marcá-la, senão a criação do servidor no teste do painel falha.
 const hash = "0123456789abcdef".repeat(4);
 const paper = {
   "/v3/projects/paper/versions": {
-    versions: [{ version: { id: "1.21.4", java: { version: { minimum: 21 } } } }],
+    versions: [
+      { version: { id: "26.4.1", java: { version: { minimum: 25 } } } },
+      { version: { id: "1.21.4", java: { version: { minimum: 21 } } } },
+    ],
+  },
+  "/v3/projects/paper/versions/26.4.1/builds/latest": {
+    id: 82,
+    channel: "ALPHA",
+    downloads: {
+      "server:default": {
+        url: `https://fill-data.papermc.io/v1/objects/${hash}/paper-26.4.1-82.jar`,
+        checksums: { sha256: hash },
+      },
+    },
   },
   "/v3/projects/paper/versions/1.21.4/builds/latest": {
     id: 232,

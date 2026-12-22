@@ -26,7 +26,13 @@ echo "==> PostgreSQL temporário ($container)"
 docker run -d --rm --quiet --name "$container" --label io.jamalia.managed=true --label io.jamalia.purpose=ci \
   -e POSTGRES_USER=jamalia -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=jamalia_test \
   -p 127.0.0.1::5432 postgres:17-alpine >/dev/null
-until docker exec "$container" pg_isready -U jamalia -d jamalia_test >/dev/null 2>&1; do sleep 1; done
+# A imagem do Postgres liga um banco provisório (só por socket) para criar o jamalia_test e reinicia.
+# Por isso a espera usa TCP, como os testes: só responde depois do reinício. Desiste em 60 s.
+for i in $(seq 60); do
+  docker exec "$container" pg_isready -q -h 127.0.0.1 -U jamalia -d jamalia_test && break
+  if [ "$i" = 60 ]; then echo "O PostgreSQL temporário não subiu em 60 s." >&2; exit 1; fi
+  sleep 1
+done
 port="$(docker port "$container" 5432/tcp | head -1 | cut -d: -f2)"
 
 echo "==> Testes"

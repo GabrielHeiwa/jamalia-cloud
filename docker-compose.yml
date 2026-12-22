@@ -57,9 +57,15 @@ services:
       WINGS_NETWORK: ${JAMALIA_INSTANCE:-jamalia}-wings
       # IP onde a porta do jogo abre na máquina (0.0.0.0 = aberta para a rede e a internet).
       GAME_BIND_IP: ${JAMALIA_GAME_BIND_IP:-0.0.0.0}
+      # Onde a API confere se a porta do jogo já está em uso nesta máquina, e de onde
+      # a sugestão de porta começa.
+      PORT_CHECK_HOST: ${JAMALIA_PORT_CHECK_HOST-host.docker.internal}
+      FIRST_GAME_PORT: ${JAMALIA_FIRST_GAME_PORT:-25565}
       # Endereços do painel no navegador; o console só aceita WebSocket aberto por eles.
       PANEL_ORIGINS: ${JAMALIA_PANEL_ORIGINS:-http://localhost:8120,http://127.0.0.1:8120}
     networks: [internal]
+    # host.docker.internal aponta para esta máquina: é por ele que a API vê as portas em uso.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     # O painel fica só nesta máquina (127.0.0.1); na internet só abre a porta do jogo.
     ports:
       - "127.0.0.1:${JAMALIA_API_PORT:-8130}:3000"
