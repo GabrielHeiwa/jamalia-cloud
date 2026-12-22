@@ -1,5 +1,3 @@
-/* Passos depois do cadastro e o bloco do config.yml no detalhe da máquina. */
-
 .passos {
   display: grid;
   gap: var(--space-5);
