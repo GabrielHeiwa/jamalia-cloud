@@ -290,6 +290,94 @@ describe("criar servidor", () => {
   });
 });
 
+describe("EULA e energia", () => {
+  async function installed(eulaAccepted: boolean) {
+    const server = (await newServer({ eulaAccepted })).json();
+    await remote("POST", `/servers/${server.id}/install`, { successful: true, reinstall: false });
+    wingsCalls = [];
+    wingsReply = () => ({ status: 202 });
+    return server.id as string;
+  }
+  const power = (id: string, action: string) =>
+    app.inject({ method: "POST", url: `/api/v1/servers/${id}/power`, cookies, payload: { action } });
+  const eula = (id: string, accepted: boolean) =>
+    app.inject({ method: "POST", url: `/api/v1/servers/${id}/eula`, cookies, payload: { accepted } });
+
+  it("sem aceite não liga; ao aceitar, grava o eula.txt, registra quem aceitou e liga", async () => {
+    const id = await installed(false);
+    wingsReply = () => ({ status: 200, body: { state: "offline" } });
+    expect((await getServer(id)).state).toBe("awaiting_eula");
+    for (const action of ["start", "restart"]) {
+      const blocked = await power(id, action);
+      expect(blocked.statusCode).toBe(409);
+      expect(blocked.json().error).toBe("eula_pendente");
+    }
+    expect(wingsCalls.filter((call) => call.url.endsWith("/power"))).toEqual([]);
+
+    const refused = await eula(id, false);
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json().error).toBe("eula_nao_aceita");
+
+    wingsCalls = [];
+    wingsReply = () => ({ status: 202 });
+    const accepted = await eula(id, true);
+    expect(accepted.statusCode).toBe(202);
+    expect(accepted.json().eulaAcceptedAt).toEqual(expect.any(String));
+    expect(wingsCalls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      `POST /api/servers/${id}/files/write?file=eula.txt`,
+      `POST /api/servers/${id}/power`,
+    ]);
+    expect(wingsCalls[0]?.body).toMatch(/^eula=true$/m);
+    expect(wingsCalls[0]?.body).toContain(accepted.json().eulaAcceptedAt);
+    expect(wingsCalls[1]?.body).toBe(JSON.stringify({ action: "start" }));
+    const [row] = await db.select().from(servers).where(eq(servers.id, id));
+    expect(row?.eulaAcceptedAt?.toISOString()).toBe(accepted.json().eulaAcceptedAt);
+    expect(row?.eulaAcceptedBy).toEqual(expect.any(String));
+    expect((await remote("GET", `/servers/${id}`)).json().settings.environment.EULA_ACCEPTED_AT).toBe(
+      accepted.json().eulaAcceptedAt,
+    );
+  });
+
+  it("não aceita a EULA durante a instalação nem grava nada se o Wings falhar", async () => {
+    const waiting = (await newServer({ name: "Instalando", port: 25603, eulaAccepted: false })).json();
+    expect((await eula(waiting.id, true)).json().error).toBe("servidor_instalando");
+    const id = await installed(false);
+    wingsReply = () => ({ status: 503 });
+    const down = await eula(id, true);
+    expect(down.statusCode).toBe(502);
+    expect(down.json().error).toBe("maquina_indisponivel");
+    const [row] = await db.select().from(servers).where(eq(servers.id, id));
+    expect(row?.eulaAcceptedAt).toBeNull();
+  });
+
+  it("liga, desliga e reinicia pelo Wings; espera a instalação; avisa máquina fora do ar", async () => {
+    const waiting = (await newServer({ name: "Instalando", port: 25603 })).json();
+    expect((await power(waiting.id, "start")).json().error).toBe("servidor_instalando");
+    const failed = (await newServer({ name: "Falhou", port: 25604 })).json();
+    await remote("POST", `/servers/${failed.id}/install`, { successful: false });
+    expect((await power(failed.id, "start")).json().error).toBe("instalacao_falhou");
+
+    const id = await installed(true);
+    for (const action of ["start", "stop", "restart"]) {
+      expect((await power(id, action)).statusCode).toBe(202);
+    }
+    expect(wingsCalls.map((call) => `${call.method} ${call.url} ${call.body}`)).toEqual(
+      ["start", "stop", "restart"].map(
+        (action) => `POST /api/servers/${id}/power ${JSON.stringify({ action })}`,
+      ),
+    );
+    expect((await power(id, "kill")).statusCode).toBe(400);
+    expect((await power(randomUUID(), "start")).statusCode).toBe(404);
+    wingsReply = () => ({ status: 503 });
+    expect((await power(id, "start")).json().error).toBe("maquina_indisponivel");
+  });
+
+  it("desligar não depende da EULA", async () => {
+    const id = await installed(false);
+    expect((await power(id, "stop")).statusCode).toBe(202);
+  });
+});
+
 describe("apagar servidor", () => {
   it("só apaga com o nome exato; apaga no Wings e libera nome e porta", async () => {
     const server = (await newServer()).json();

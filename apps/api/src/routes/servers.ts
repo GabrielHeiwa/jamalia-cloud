@@ -6,7 +6,7 @@ import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, type serverStates, servers } from "../db/schema.js";
 import { JAVA_IMAGES, latestBuild, listVersions, PaperUnavailable } from "../servers/paper.js";
-import { WingsRejected, WingsUnavailable, wingsFetch } from "../servers/wings.js";
+import { eulaFile, WingsRejected, WingsUnavailable, wingsFetch } from "../servers/wings.js";
 import { requireUser } from "./auth.js";
 import { apiError, ErrorBody } from "./errors.js";
 
@@ -108,6 +108,19 @@ export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }>
       .where(eq(servers.id, id))
       .limit(1);
     return found;
+  }
+
+  /** Erros do Wings viram 502; os demais seguem para o tratador geral. */
+  async function onWings<T>(reply: FastifyReply, call: () => Promise<T>): Promise<T | FastifyReply> {
+    try {
+      return await call();
+    } catch (error) {
+      if (error instanceof WingsUnavailable || error instanceof WingsRejected) {
+        reply.log.warn({ err: error }, "pedido ao Wings falhou");
+        return machineDown(reply);
+      }
+      throw error;
+    }
   }
 
   app.get(
@@ -264,6 +277,110 @@ export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }>
         await db.update(servers).set({ state: live }).where(eq(servers.id, server.id));
       }
       return toServer(server, machine, live);
+    },
+  );
+
+  app.post(
+    "/servers/:serverId/power",
+    {
+      schema: {
+        params: Params,
+        body: Type.Object(
+          { action: Type.Union([Type.Literal("start"), Type.Literal("stop"), Type.Literal("restart")]) },
+          { additionalProperties: false },
+        ),
+        response: { 202: Type.Null(), ...Errors },
+      },
+    },
+    async (request, reply) => {
+      const key = config.secretKey;
+      const found = await findServer(request.params.serverId);
+      if (!found) return apiError(reply, 404, "nao_encontrado", "Servidor não encontrado.");
+      const { server, machine } = found;
+      if (server.state === "installing") {
+        return apiError(reply, 409, "servidor_instalando", "Espere a instalação terminar.");
+      }
+      if (server.state === "install_failed") {
+        return apiError(
+          reply,
+          409,
+          "instalacao_falhou",
+          "A instalação falhou. Apague e crie o servidor de novo.",
+        );
+      }
+      const { action } = request.body;
+      if (action !== "stop" && !server.eulaAcceptedAt) {
+        return apiError(reply, 409, "eula_pendente", "Aceite a EULA do Minecraft para ligar o servidor.");
+      }
+      if (!key) return machineDown(reply);
+      const sent = await onWings(reply, () =>
+        wingsFetch(machine, key, `/api/servers/${server.id}/power`, { method: "POST", json: { action } }),
+      );
+      if (!(sent instanceof Response)) return sent;
+      return reply.code(202).send(null);
+    },
+  );
+
+  // E1-08: o dono aceita a EULA depois de criar; a API grava o eula.txt e liga o servidor.
+  app.post(
+    "/servers/:serverId/eula",
+    {
+      schema: {
+        params: Params,
+        body: Type.Object({ accepted: Type.Boolean() }, { additionalProperties: false }),
+        response: { 202: Server, ...Errors },
+      },
+    },
+    async (request, reply) => {
+      const key = config.secretKey;
+      const found = await findServer(request.params.serverId);
+      if (!found) return apiError(reply, 404, "nao_encontrado", "Servidor não encontrado.");
+      const { server, machine } = found;
+      if (!request.body.accepted) {
+        return apiError(
+          reply,
+          422,
+          "eula_nao_aceita",
+          "Sem aceitar a EULA do Minecraft o servidor não liga.",
+        );
+      }
+      if (server.state === "installing") {
+        return apiError(reply, 409, "servidor_instalando", "Espere a instalação terminar.");
+      }
+      if (server.state === "install_failed") {
+        return apiError(
+          reply,
+          409,
+          "instalacao_falhou",
+          "A instalação falhou. Apague e crie o servidor de novo.",
+        );
+      }
+      if (!key) return machineDown(reply);
+      const acceptedAt = server.eulaAcceptedAt ?? new Date();
+      const written = await onWings(reply, () =>
+        wingsFetch(machine, key, `/api/servers/${server.id}/files/write?file=eula.txt`, {
+          method: "POST",
+          body: eulaFile(acceptedAt),
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        }),
+      );
+      if (!(written instanceof Response)) return written;
+      const [updated] = await db
+        .update(servers)
+        .set({
+          eulaAcceptedAt: acceptedAt,
+          eulaAcceptedBy: server.eulaAcceptedBy ?? request.user?.id ?? null,
+        })
+        .where(eq(servers.id, server.id))
+        .returning();
+      const started = await onWings(reply, () =>
+        wingsFetch(machine, key, `/api/servers/${server.id}/power`, {
+          method: "POST",
+          json: { action: "start" },
+        }),
+      );
+      if (!(started instanceof Response)) return started;
+      return reply.code(202).send(toServer(updated ?? server, machine));
     },
   );
 
