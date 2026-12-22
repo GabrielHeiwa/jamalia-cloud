@@ -11,13 +11,24 @@ export interface Machine {
   name: string;
   /** IP ou nome usado pelos jogadores. */
   address: string;
+  /** "online" = o Wings respondeu ao painel nos últimos 30 s. */
   status: "online" | "offline";
   lastSeenAt?: string | null;
-  memoryTotalMb?: number;
+  /** Vêm do Wings: ficam nulos até ele responder pela primeira vez. */
+  wingsVersion?: string | null;
+  memoryTotalMb?: number | null;
   memoryReservedMb?: number;
-  diskFreeMb?: number;
+  diskFreeMb?: number | null;
   serverCount?: number;
+  wingsHost?: string;
+  wingsPort?: number;
+  sftpPort?: number;
+  dataDir?: string;
 }
+
+export type NewMachine = Required<
+  Pick<Machine, "name" | "address" | "wingsHost" | "wingsPort" | "sftpPort" | "dataDir">
+>;
 
 export type ServerState = "installing" | "install_failed" | "offline" | "starting" | "running" | "stopping";
 

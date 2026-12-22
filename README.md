@@ -2,7 +2,7 @@
 
 Painel para gerenciar servidores de jogos, com revisões, ambientes, logs, editor de arquivos e monitoramento de longo prazo em um só lugar.
 
-**Situação:** etapa 1 em construção. Já sobem o banco, a API com o login do dono e o painel web. Máquinas e servidores ainda são simulados no navegador, até a API ter essas rotas.
+**Situação:** etapa 1 em construção. Já sobem o banco, a API com o login do dono e o painel web. A tela Máquinas já usa a API real; os servidores ainda são simulados no navegador, até a API ter essas rotas.
 
 ## Estrutura
 
@@ -79,7 +79,7 @@ O exemplo usa a instalação padrão, `jq` e o `cookies.txt` da sessão do dono 
      -e "s/^JAMALIA_DOCKER_GID=.*/JAMALIA_DOCKER_GID=$(stat -c %g /var/run/docker.sock)/" .env
    ```
 
-2. Cadastre a máquina e salve a configuração sem imprimir o token. `wingsHost` deve ser o nome interno `<prefixo>-wings`. `address` é o endereço de jogo. Use duas portas diferentes.
+2. Pelo painel: em Máquinas, Cadastrar máquina, e salve o `config.yml` baixado em `$DIR`. Ou pela API, salvando a configuração sem imprimir o token. `wingsHost` deve ser o nome interno `<prefixo>-wings`. `address` é o endereço de jogo. Use duas portas diferentes.
 
    ```bash
    (set -eo pipefail
@@ -116,7 +116,7 @@ pnpm --filter @jamalia/web dev        # http://localhost:8120
 ./scripts/e2e-web.sh                  # depois de "pnpm build": testes do painel no navegador
 ```
 
-O painel repassa `/api/v1/*` para a API: navegador e API ficam no mesmo endereço e o cookie de sessão funciona sem CORS. Com `JAMALIA_WEB_SIMULADO=false` no `.env` (ou `NEXT_PUBLIC_JAMALIA_SIMULADO=false` fora do Docker), máquinas e servidores passam a usar as rotas reais da API.
+O painel repassa `/api/v1/*` para a API: navegador e API ficam no mesmo endereço e o cookie de sessão funciona sem CORS. Com `JAMALIA_WEB_SIMULADO=false` no `.env` (ou `NEXT_PUBLIC_JAMALIA_SIMULADO=false` fora do Docker), os servidores passam a usar as rotas reais da API. A tela Máquinas usa sempre a API real.
 
 Mudou o `apps/api/src/db/schema.ts`? Gere a migração com `pnpm --filter @jamalia/api db:generate`. A API aplica as migrações sozinha ao iniciar.
 

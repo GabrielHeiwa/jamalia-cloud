@@ -25,9 +25,15 @@ docker run -d --rm --quiet --name "$container" --label io.jamalia.managed=true -
 until docker exec "$container" pg_isready -U jamalia -d jamalia_e2e >/dev/null 2>&1; do sleep 1; done
 db_port="$(docker port "$container" 5432/tcp | head -1 | cut -d: -f2)"
 
+wings_port="$(free_port)"
+echo "==> Wings de teste em 127.0.0.1:$wings_port"
+node apps/web/e2e/wings-falso.cjs "$wings_port" &
+pids+=($!)
+
 api_port="$(free_port)"
 echo "==> API em 127.0.0.1:$api_port"
 DATABASE_URL="postgres://jamalia:${password}@127.0.0.1:${db_port}/jamalia_e2e" SETUP_TOKEN="$setup_token" \
+  SECRET_KEY="$(openssl rand -hex 32)" WINGS_HOST=127.0.0.1 \
   API_HOST=127.0.0.1 API_PORT="$api_port" LOG_LEVEL=warn node apps/api/dist/server.js &
 pids+=($!)
 wait_http "http://127.0.0.1:$api_port/api/v1/health"
@@ -43,4 +49,5 @@ wait_http "http://127.0.0.1:$web_port/entrar"
 
 echo "==> Playwright"
 cd apps/web
-JAMALIA_E2E_URL="http://localhost:$web_port" JAMALIA_E2E_SETUP_TOKEN="$setup_token" pnpm exec playwright test "$@"
+JAMALIA_E2E_URL="http://localhost:$web_port" JAMALIA_E2E_SETUP_TOKEN="$setup_token" \
+  JAMALIA_E2E_WINGS_PORT="$wings_port" pnpm exec playwright test "$@"

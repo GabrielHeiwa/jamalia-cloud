@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { capturar } from "./capturar";
+import { maquinasReais } from "./maquinas";
 
 // Fluxo da etapa 1: criar a conta do dono, ver as máquinas, criar um servidor, ligar, desligar e apagar.
-// Login e conta usam a API real. Máquinas e servidores usam os dados simulados do navegador.
+// Login, conta e a tela Máquinas usam a API real. Servidores usam os dados simulados do navegador.
 const dono = { username: "dono", password: "uma-senha-bem-longa-2026" };
 const setupToken = process.env.JAMALIA_E2E_SETUP_TOKEN ?? "";
 
@@ -73,6 +74,18 @@ test("sair e entrar de novo com usuário e senha", async ({ page }) => {
   await expect(page).toHaveURL(/\/entrar$/);
   await page.goto("/servidores");
   await expect(page).toHaveURL(/\/entrar$/);
+});
+
+// Novo (E1-06 real): cadastra as duas máquinas que o teste seguinte espera ver na lista.
+test("máquinas reais: cadastrar, baixar o config.yml e ver o Wings respondendo", async ({ page }) => {
+  test.setTimeout(60_000);
+  await maquinasReais(page, async (p) => {
+    await p.goto("/entrar");
+    await p.getByLabel("Usuário").fill(dono.username);
+    await p.getByLabel("Senha").fill(dono.password);
+    await p.getByRole("button", { name: "Entrar" }).click();
+    await expect(p).toHaveURL(/\/servidores$/);
+  });
 });
 
 test("máquinas, criar servidor, ligar, reiniciar, desligar e apagar", async ({ page }) => {

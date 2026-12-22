@@ -141,3 +141,7 @@ O caminho e o estado ficam acima da navegação local. A seção atual tem texto
 Em Arquivos, pastas vêm primeiro. A linha inteira identifica o item pelo nome e pelo ícone. Baixar fica separado de abrir. O editor usa fonte mono, o caminho atual e ações explícitas de salvar e voltar.
 
 Em Jogadores, o estado da lista aparece por escrito ao lado do título. O formulário fica acima dos nomes. Remover pede confirmação na própria linha e mantém o nome visível.
+
+## Máquinas
+
+O detalhe repete o padrão do servidor: caminho, título com estado e painel de detalhes. Depois do cadastro, a tela vira uma lista numerada de passos, com o comando em mono num chip canvas. Baixar o `config.yml` é um botão; o arquivo nunca aparece na tela.
