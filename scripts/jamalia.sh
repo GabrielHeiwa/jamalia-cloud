@@ -137,7 +137,7 @@ instalacao_desta_pasta() {
   mapfile -t f < <(filtro)
   while IFS= read -r p || [[ -n "$p" ]]; do
     [[ -z "$p" || "$p" == "$RAIZ" || "$p" == "$fisica" ]] || return 1
-  done < <(docker ps -a "${f[@]}" --format '{{index .Labels "com.docker.compose.project.working_dir"}}' 2>/dev/null)
+  done < <(docker ps -a "${f[@]}" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)
 }
 
 # --- Checagens (E1-03) ------------------------------------------------------------------
