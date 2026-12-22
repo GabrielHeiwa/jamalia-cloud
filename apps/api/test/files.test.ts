@@ -93,6 +93,22 @@ const files = (query: string, extra: object = {}) => ({
   ...extra,
 });
 
+/** Monta um multipart/form-data como o navegador manda. */
+function multipart(parts: { field?: string; name: string; data: string | Buffer }[]) {
+  const boundary = `----teste${randomBytes(8).toString("hex")}`;
+  const chunks = parts.flatMap(({ field = "files", name, data }) => [
+    Buffer.from(
+      `--${boundary}\r\ncontent-disposition: form-data; name="${field}"; filename="${name}"\r\ncontent-type: application/octet-stream\r\n\r\n`,
+    ),
+    Buffer.from(data),
+    Buffer.from("\r\n"),
+  ]);
+  return {
+    payload: Buffer.concat([...chunks, Buffer.from(`--${boundary}--\r\n`)]),
+    headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+  };
+}
+
 beforeAll(async () => {
   await runMigrations(db);
   await new Promise<void>((resolve) => wings.listen(0, "127.0.0.1", resolve));
@@ -211,6 +227,49 @@ describe("arquivos do servidor", () => {
     expect(big.statusCode).toBe(413);
     expect(big.json().error).toBe("envio_grande");
     expect(writes).toEqual(["config/paper.yml", "config/novo.txt"]);
+  });
+
+  it("envia vários arquivos para uma pasta", async () => {
+    const sent = await app.inject({
+      method: "POST",
+      url: `/api/v1/servers/${serverId}/files/upload?path=plugins`,
+      cookies,
+      ...multipart([
+        { name: "novo.jar", data: Buffer.from([0x50, 0x4b, 0x00]) },
+        { name: "leia-me.txt", data: "olá" },
+      ]),
+    });
+    expect(sent.statusCode).toBe(201);
+    expect(sent.json().entries).toEqual([
+      { name: "novo.jar", path: "plugins/novo.jar", type: "file", size: 3, editable: false },
+      { name: "leia-me.txt", path: "plugins/leia-me.txt", type: "file", size: 4, editable: true },
+    ]);
+    expect(disk.get("plugins/leia-me.txt")?.toString()).toBe("olá");
+  });
+
+  it("não grava nada se um nome for inválido", async () => {
+    const sent = await app.inject({
+      method: "POST",
+      url: `/api/v1/servers/${serverId}/files/upload?path=/`,
+      cookies,
+      ...multipart([
+        { name: "bom.txt", data: "a" },
+        { name: "..", data: "b" },
+      ]),
+    });
+    expect(sent.statusCode).toBe(400);
+    expect(sent.json().error).toBe("nome_invalido");
+    expect(writes).toEqual([]);
+  });
+
+  it("baixa o arquivo como anexo", async () => {
+    const download = await app.inject(files("/download?path=plugins/mapa.jar"));
+    expect(download.statusCode).toBe(200);
+    expect(download.headers["content-type"]).toBe("application/octet-stream");
+    expect(download.headers["content-disposition"]).toBe(
+      "attachment; filename=\"mapa.jar\"; filename*=UTF-8''mapa.jar",
+    );
+    expect(download.rawPayload).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]));
   });
 
   it("recusa caminho com .., sem sessão, servidor desconhecido e máquina fora do ar", async () => {

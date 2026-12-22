@@ -1,3 +1,6 @@
+import { Readable } from "node:stream";
+import type { ReadableStream } from "node:stream/web";
+import multipart from "@fastify/multipart";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
 import type { FastifyReply } from "fastify";
@@ -10,6 +13,7 @@ import { serverCalls } from "./server-calls.js";
 const MiB = 1024 * 1024;
 /** O editor do painel abre texto de até 2 MiB; acima disso, só baixando (E1-11). */
 const EDIT_LIMIT = 2 * MiB;
+const UPLOAD_LIMIT = 100 * MiB;
 // Tipos que o Wings informa para texto: configs, logs, JSON, YAML e scripts.
 const TEXT_MIME = /^(text\/|application\/(json|xml|yaml|x-yaml|toml|javascript|x-sh)|inode\/x-empty)/;
 
@@ -61,7 +65,8 @@ function textOf(bytes: Uint8Array): string | null {
 }
 
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
-const query = (file: string) => new URLSearchParams({ file: `/${file}` });
+const query = (file: string, extra: Record<string, string> = {}) =>
+  new URLSearchParams({ file: `/${file}`, ...extra });
 const badPath = (reply: FastifyReply) =>
   apiError(reply, 400, "caminho_invalido", "Esse caminho não serve para isso.");
 const tooBig = (reply: FastifyReply) =>
@@ -79,6 +84,7 @@ export const fileRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> =
   app.decorateRequest("user", null);
   // Confere a sessão antes de ler o corpo do pedido.
   app.addHook("onRequest", requireUser(db));
+  await app.register(multipart, { limits: { fileSize: UPLOAD_LIMIT, files: 100, fields: 10 } });
   const withServer = serverCalls(db, config);
 
   app.get(
@@ -157,6 +163,88 @@ export const fileRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> =
           headers: { "content-type": "application/octet-stream" },
         });
         return reply.code(204).send(null);
+      });
+    },
+  );
+
+  app.post(
+    "/servers/:serverId/files/upload",
+    {
+      schema: {
+        params: Params,
+        querystring: FilePath,
+        response: { 201: Type.Object({ entries: Type.Array(FileEntry) }), ...Errors },
+      },
+    },
+    async (request, reply) => {
+      const dir = cleanPath(request.query.path);
+      if (dir === null) return badPath(reply);
+      if (!request.isMultipart()) {
+        return apiError(reply, 400, "sem_arquivos", "Envie os arquivos no campo files.");
+      }
+      // Lê tudo antes de gravar: se algo falhar, nada vai para o servidor.
+      const files: { name: string; data: Buffer }[] = [];
+      let problem: "nome" | "grande" | null = null;
+      let total = 0;
+      for await (const part of request.files()) {
+        const name = part.filename;
+        const valid =
+          part.fieldname === "files" && !!name && !/[/\\\0]/.test(name) && name !== "." && name !== "..";
+        if (problem || !valid) {
+          problem ??= "nome";
+          part.file.resume();
+          continue;
+        }
+        const data = await part.toBuffer();
+        total += data.length;
+        if (total > UPLOAD_LIMIT) problem = "grande";
+        else files.push({ name, data });
+      }
+      if (problem === "nome") return apiError(reply, 400, "nome_invalido", "Nome de arquivo inválido.");
+      if (problem === "grande") return apiError(reply, 413, "envio_grande", "Envie até 100 MiB por vez.");
+      if (!files.length) return apiError(reply, 400, "sem_arquivos", "Escolha ao menos um arquivo.");
+      return withServer(reply, request.params.serverId, async (call) => {
+        for (const { name, data } of files) {
+          await call(`/files/write?${query(join(dir, name))}`, {
+            method: "POST",
+            body: new Uint8Array(data),
+            headers: { "content-type": "application/octet-stream" },
+            timeoutMs: 120_000,
+          });
+        }
+        const entries = files.map(({ name, data }) => ({
+          name,
+          path: join(dir, name),
+          type: "file" as const,
+          size: data.length,
+          editable: data.length <= EDIT_LIMIT && textOf(data) !== null,
+        }));
+        return reply.code(201).send({ entries });
+      });
+    },
+  );
+
+  app.get(
+    "/servers/:serverId/files/download",
+    { schema: { params: Params, querystring: FilePath } },
+    async (request, reply) => {
+      const file = cleanPath(request.query.path);
+      if (!file) return badPath(reply);
+      return withServer(reply, request.params.serverId, async (call) => {
+        const response = await call(`/files/contents?${query(file, { download: "1" })}`, {
+          timeoutMs: 30 * 60_000,
+        });
+        const name = file.split("/").pop() ?? "arquivo";
+        const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+        reply
+          .type("application/octet-stream")
+          .header(
+            "content-disposition",
+            `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+          );
+        const length = response.headers.get("content-length");
+        if (length) reply.header("content-length", length);
+        return reply.send(response.body ? Readable.fromWeb(response.body as ReadableStream) : "");
       });
     },
   );
