@@ -137,3 +137,5 @@ Cantos de 6 px em botões e campos, 10 px em painéis e diálogos, pílula no es
 ## Dentro do servidor
 
 O caminho e o estado ficam acima da navegação local. A seção atual tem texto e sublinhado índigo. O console usa o fundo canvas e a fonte mono para horários e mensagens, com o comando abaixo. Se a pessoa subir para ler o histórico, a chegada de mensagens respeita a posição de leitura.
+
+Em Arquivos, pastas vêm primeiro. A linha inteira identifica o item pelo nome e pelo ícone. Baixar fica separado de abrir. O editor usa fonte mono, o caminho atual e ações explícitas de salvar e voltar.

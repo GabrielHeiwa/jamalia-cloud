@@ -5,6 +5,7 @@ import styles from "./servidor.module.css";
 const links = [
   ["", "Resumo"],
   ["/console", "Console"],
+  ["/arquivos", "Arquivos"],
 ] as const;
 
 export function Secoes({ id }: { id: string }) {
