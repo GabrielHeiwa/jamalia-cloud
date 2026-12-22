@@ -1,0 +1,19 @@
+# Jamalia Cloud: Wings numa máquina sem o painel, ligado a ele por HTTPS
+# (scripts/jamalia.sh wings --config, com a pasta montada pelo "wings --remoto" no painel).
+# Vai junto com o docker-compose.wings.yml. O Wings atende o painel em HTTPS, com o certificado
+# em JAMALIA_WINGS_DIR/tls, e confia no painel pela CA da instalação em JAMALIA_WINGS_DIR/ca.
+
+services:
+  wings:
+    environment:
+      # O Wings lê as CAs do sistema e também a da pasta ca/: a checagem de certificado continua ligada.
+      SSL_CERT_DIR: /etc/ssl/certs:${JAMALIA_WINGS_DIR}/ca
+    # Aqui não há a rede interna do painel: o painel fica em outra máquina.
+    networks: !override [games]
+    # A porta do Wings abre para a rede local (o painel precisa alcançá-la); o SFTP fica só nesta máquina.
+    ports: !override
+      - "${JAMALIA_WINGS_BIND_IP:-0.0.0.0}:${JAMALIA_WINGS_PORT:-8140}:${JAMALIA_WINGS_PORT:-8140}"
+      - "127.0.0.1:${JAMALIA_WINGS_SFTP_PORT:-2022}:${JAMALIA_WINGS_SFTP_PORT:-2022}"
+
+networks:
+  panel: !reset null

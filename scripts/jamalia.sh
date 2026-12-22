@@ -28,11 +28,12 @@ unset v
 
 PORTAS=(JAMALIA_WEB_PORT JAMALIA_API_PORT JAMALIA_DB_PORT JAMALIA_WINGS_PORT JAMALIA_WINGS_SFTP_PORT)
 declare -A PADRAO=([JAMALIA_INSTANCE]=jamalia [JAMALIA_WEB_PORT]=8120 [JAMALIA_API_PORT]=8130
-  [JAMALIA_DB_PORT]=5440 [JAMALIA_WINGS_PORT]=8140 [JAMALIA_WINGS_SFTP_PORT]=2022)
+  [JAMALIA_DB_PORT]=5440 [JAMALIA_WINGS_PORT]=8140 [JAMALIA_WINGS_SFTP_PORT]=2022 [JAMALIA_HTTPS_PORT]=8443)
 declare -A OPCAO_DA_PORTA=([JAMALIA_WEB_PORT]=--porta-web [JAMALIA_API_PORT]=--porta-api
-  [JAMALIA_DB_PORT]=--porta-banco [JAMALIA_WINGS_PORT]=--porta-wings [JAMALIA_WINGS_SFTP_PORT]=--porta-sftp)
+  [JAMALIA_DB_PORT]=--porta-banco [JAMALIA_WINGS_PORT]=--porta-wings [JAMALIA_WINGS_SFTP_PORT]=--porta-sftp
+  [JAMALIA_HTTPS_PORT]=--porta-https)
 declare -A NOME_DA_PORTA=([JAMALIA_WEB_PORT]=painel [JAMALIA_API_PORT]=API [JAMALIA_DB_PORT]=banco
-  [JAMALIA_WINGS_PORT]=Wings [JAMALIA_WINGS_SFTP_PORT]="SFTP do Wings")
+  [JAMALIA_WINGS_PORT]=Wings [JAMALIA_WINGS_SFTP_PORT]="SFTP do Wings" [JAMALIA_HTTPS_PORT]="HTTPS do painel")
 declare -A OPC=()
 APAGAR_DADOS=0
 CONFIRMAR=""
@@ -40,6 +41,7 @@ CONFIG=""
 USUARIO=""
 NOME_MAQUINA="Esta máquina"
 ENDERECO="127.0.0.1"
+REMOTO=""
 MAQUINA_ID=""
 SESSAO=""
 LOGADO=0
@@ -56,7 +58,8 @@ Comandos
   descer        desce o Wings, os servidores de jogo e o painel, sem apagar dados
   estado        mostra o que está no ar
   wings         liga esta máquina ao painel: cadastra a máquina e sobe o Wings; com --config,
-                usa o config.yml baixado do painel (numa máquina sem o painel, instala só o Wings)
+                usa o config.yml baixado do painel (numa máquina sem o painel, instala só o Wings);
+                com --remoto, cadastra outra máquina da rede e monta a pasta para levar até ela
   desinstalar   remove containers, redes e imagens desta instalação e mantém os dados
                 (banco, pasta do Wings e .env), a não ser com --apagar-dados
 
@@ -65,6 +68,12 @@ Opções
   --prefixo NOME       prefixo da instalação (padrão: jamalia; só na primeira instalação)
   --porta-web N  --porta-api N  --porta-banco N  --porta-wings N  --porta-sftp N
   --pasta-wings DIR    pasta dos dados do Wings (padrão: ~/<prefixo>-wings; fica gravada no .env)
+  --https ENDERECO     com instalar: abre o painel na rede local em https://ENDERECO:8443 (IP desta
+                       máquina na rede ou nome com ponto), com certificado de uma CA criada aqui
+                       em ~/<prefixo>-tls (a chave da CA fica só com o seu usuário)
+  --porta-https N      porta do HTTPS do painel (padrão: 8443)
+  --remoto ENDERECO    com wings, na máquina do painel com HTTPS: cadastra o Wings de outra máquina
+                       da rede (IP ou nome com ponto) e monta a pasta com config.yml e certificados
   --usuario NOME       com wings: usuário do dono no painel (a senha é pedida sem aparecer)
   --nome NOME          com wings: nome da máquina no painel (padrão: Esta máquina)
   --endereco IP        com wings: endereço que os jogadores usam para entrar (padrão: 127.0.0.1)
@@ -116,6 +125,21 @@ pasta_wings() {
 
 segredo() { head -c "$1" /dev/urandom | od -An -vtx1 | tr -d ' \n'; }
 
+com_https() { [[ "$(cfg JAMALIA_HTTPS)" == true ]]; }
+
+# Pasta da CA e dos certificados do HTTPS: fora do repositório, só para o dono.
+pasta_tls() {
+  local v
+  v="$(cfg JAMALIA_TLS_DIR)"
+  printf '%s' "${v:-$HOME/$(instancia)-tls}"
+}
+
+# IPv4 ou nome com ponto (como painel.casa.lan): é o que vai no certificado.
+endereco_valido() {
+  local ip='^[0-9]{1,3}(\.[0-9]{1,3}){3}$' nome='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+  [[ "$1" =~ $ip || "$1" =~ $nome ]]
+}
+
 exige_env() {
   [[ -f "$ENV_FILE" ]] || erro "Não achei $ENV_FILE. Instale primeiro: scripts/jamalia.sh instalar"
 }
@@ -123,8 +147,17 @@ exige_env() {
 # --- Docker: tudo filtrado pelas duas labels desta instalação -------------------------------
 
 # O projeto do Compose é sempre o prefixo do .env (as variáveis do terminal já não chegam ao Docker).
-compose() { COMPOSE_PROJECT_NAME="$(instancia)" docker compose --project-directory "$RAIZ" --env-file "$ENV_FILE" -f "$RAIZ/docker-compose.yml" "$@"; }
-compose_wings() { COMPOSE_PROJECT_NAME="$(instancia)-wings" docker compose --project-directory "$RAIZ" --env-file "$ENV_FILE" -f "$RAIZ/docker-compose.wings.yml" "$@"; }
+# Com HTTPS, entra o docker-compose.https.yml; no Wings de outra máquina, o docker-compose.wings-remoto.yml.
+compose() {
+  local f=(-f "$RAIZ/docker-compose.yml")
+  ! com_https || f+=(-f "$RAIZ/docker-compose.https.yml")
+  COMPOSE_PROJECT_NAME="$(instancia)" docker compose --project-directory "$RAIZ" --env-file "$ENV_FILE" "${f[@]}" "$@"
+}
+compose_wings() {
+  local f=(-f "$RAIZ/docker-compose.wings.yml")
+  [[ "$(env_get JAMALIA_WINGS_REMOTO)" != true ]] || f+=(-f "$RAIZ/docker-compose.wings-remoto.yml")
+  COMPOSE_PROJECT_NAME="$(instancia)-wings" docker compose --project-directory "$RAIZ" --env-file "$ENV_FILE" "${f[@]}" "$@"
+}
 
 # Filtro das duas labels juntas: io.jamalia.managed=true e io.jamalia.instance=<prefixo>.
 filtro() { printf -- '--filter\nlabel=io.jamalia.managed=true\n--filter\nlabel=io.jamalia.instance=%s\n' "$(instancia)"; }
@@ -204,6 +237,14 @@ validar() {
   done
   [[ "$(pasta_wings)" =~ ^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$ ]] ||
     erro "Pasta do Wings inválida: '$(pasta_wings)'. Use um caminho absoluto, sem espaços."
+  com_https || return 0
+  endereco_valido "$(cfg JAMALIA_PANEL_ADDRESS)" ||
+    erro "Endereço do painel inválido: '$(cfg JAMALIA_PANEL_ADDRESS)'. Use o IP desta máquina na rede (como 192.168.0.10) ou um nome com ponto."
+  local tls
+  tls="$(pasta_tls)"
+  [[ "$tls" =~ ^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$ ]] || erro "Pasta da CA inválida: '$tls'. Use um caminho absoluto, sem espaços."
+  [[ "$tls/" != "$RAIZ/"* && "$tls/" != "$(cd "$RAIZ" && pwd -P)/"* ]] ||
+    erro "A pasta da CA ($tls) precisa ficar fora do repositório, para a chave nunca ir para o git."
 }
 
 porta_ocupada() {
@@ -257,6 +298,9 @@ verificar() {
     fi
   fi
   command -v curl >/dev/null 2>&1 || faltas+=("Falta o curl. Peça para o dono da máquina rodar: sudo apt install curl")
+  if com_https && ! command -v openssl >/dev/null 2>&1; then
+    faltas+=("Falta o openssl, que cria a CA e os certificados do HTTPS. Peça para o dono da máquina rodar: sudo apt install openssl")
+  fi
 
   local livre_kb
   livre_kb="$(awk '/^MemAvailable:/ { print $2 }' "$MEMINFO" 2>/dev/null || true)"
@@ -307,11 +351,13 @@ gerar_env() {
     [[ "${1:-}" != so_wings ]] || env_set JAMALIA_SO_WINGS true
   fi
   chmod 600 "$ENV_FILE"
-  local k
-  for k in JAMALIA_INSTANCE "${PORTAS[@]}"; do
+  local k extras=()
+  ! com_https || extras=(JAMALIA_HTTPS JAMALIA_PANEL_ADDRESS)
+  for k in JAMALIA_INSTANCE "${PORTAS[@]}" "${extras[@]}"; do
     [[ "$(env_get "$k")" == "$(cfg "$k")" ]] || env_set "$k" "$(cfg "$k")"
   done
   [[ "$(env_get JAMALIA_WINGS_DIR)" == "$(pasta_wings)" ]] || env_set JAMALIA_WINGS_DIR "$(pasta_wings)"
+  ! com_https || [[ "$(env_get JAMALIA_TLS_DIR)" == "$(pasta_tls)" ]] || env_set JAMALIA_TLS_DIR "$(pasta_tls)"
   [[ -n "$(env_get JAMALIA_UID)" ]] || env_set JAMALIA_UID "$(id -u)"
   [[ -n "$(env_get JAMALIA_GID)" ]] || env_set JAMALIA_GID "$(id -g)"
   [[ -n "$(env_get JAMALIA_DOCKER_GID)" ]] || env_set JAMALIA_DOCKER_GID "$(stat -c %g "$DOCKER_SOCK")"
@@ -345,6 +391,67 @@ esperar_api() {
   done
 }
 
+# --- HTTPS na rede local (E1-02) ---------------------------------------------------------
+# Uma CA criada aqui assina o certificado do painel e o do Wings de cada outra máquina. A chave
+# dela fica só na pasta TLS (700, chave 600), fora do repositório, e nada do openssl vai para a tela.
+
+# certificado PASTA NOME [ENDEREÇO...]: chave nova e certificado em PASTA/NOME.key e NOME.crt.
+# NOME=ca cria a CA (autoassinada); os outros são de servidor, assinados por ela, para os endereços.
+certificado() {
+  local pasta="$1" nome="$2" tls cn ext=() assinar=() a san=""
+  shift 2
+  tls="$(pasta_tls)"
+  if [[ "$nome" == ca ]]; then
+    cn="Jamalia Cloud CA local $(instancia)"
+    ext=("basicConstraints=critical,CA:TRUE,pathlen:0" "keyUsage=critical,keyCertSign,cRLSign" "subjectKeyIdentifier=hash")
+    assinar=(-signkey "$pasta/ca.key" -days 3650)
+  else
+    cn="$1"
+    for a in "$@"; do
+      if [[ "$a" =~ ^[0-9.]+$ ]]; then san+=",IP:$a"; else san+=",DNS:$a"; fi
+    done
+    ext=("subjectAltName=${san#,}" "basicConstraints=critical,CA:FALSE" "keyUsage=critical,digitalSignature"
+      "extendedKeyUsage=serverAuth" "authorityKeyIdentifier=keyid")
+    assinar=(-CA "$tls/ca.crt" -CAkey "$tls/ca.key" -days 825)
+  fi
+  if ! (
+    umask 077
+    printf '%s\n' "${ext[@]}" >"$pasta/$nome.ext"
+    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$cn" \
+      -keyout "$pasta/$nome.key" -out "$pasta/$nome.csr" &&
+      openssl x509 -req -in "$pasta/$nome.csr" "${assinar[@]}" -set_serial "0x$(segredo 16)" \
+        -extfile "$pasta/$nome.ext" -out "$pasta/$nome.crt"
+  ) >/dev/null 2>&1; then
+    rm -f "$pasta/$nome.csr" "$pasta/$nome.ext"
+    erro "O openssl não conseguiu criar o certificado $nome em $pasta."
+  fi
+  rm -f "$pasta/$nome.csr" "$pasta/$nome.ext"
+  chmod 600 "$pasta/$nome.key"
+  chmod 644 "$pasta/$nome.crt"
+}
+
+# Cria a CA na primeira vez e emite o certificado do painel quando falta ou o endereço mudou.
+# Com certificado novo do painel, CERT_NOVO=1: o HTTPS reinicia para usá-lo.
+CERT_NOVO=0
+preparar_https() {
+  local dir end marca
+  dir="$(pasta_tls)"
+  end="$(cfg JAMALIA_PANEL_ADDRESS)"
+  marca="$(cat "$dir/$MARCA" 2>/dev/null || true)"
+  [[ -z "$marca" || "$marca" == "$(instancia)" ]] || erro "A pasta da CA $dir é da instalação '$marca'. Nada foi alterado."
+  if [[ ! -f "$dir/ca.key" ]]; then
+    (umask 077 && mkdir -p "$dir")
+    chmod 700 "$dir"
+    instancia >"$dir/$MARCA"
+    certificado "$dir" ca
+    msg "CA local criada em $dir (a chave ca.key fica só com o seu usuário; nunca a copie)."
+  fi
+  [[ ! -f "$dir/painel.crt" || "$(cat "$dir/painel.endereco" 2>/dev/null || true)" != "$end" ]] || return 0
+  certificado "$dir" painel "$end" localhost 127.0.0.1
+  printf '%s\n' "$end" >"$dir/painel.endereco"
+  CERT_NOVO=1
+}
+
 instalar() {
   validar
   local dir marca
@@ -356,8 +463,10 @@ instalar() {
   gerar_env
   [[ -d "$dir" ]] || (umask 077 && mkdir -p "$dir")
   [[ -n "$marca" ]] || instancia >"$dir/$MARCA"
+  ! com_https || preparar_https
   msg "Subindo banco, API e painel (a primeira vez demora alguns minutos)..."
   compose up -d --build
+  ((CERT_NOVO == 0)) || compose restart https >/dev/null
   esperar_api
   # Reinstalar depois de um desinstalar sem --apagar-dados: o Wings já tem o config.yml e volta junto.
   if wings_instalado; then
@@ -367,6 +476,11 @@ instalar() {
   msg ""
   msg "Jamalia Cloud instalado (prefixo $(instancia))."
   msg "  Painel: http://localhost:$(cfg JAMALIA_WEB_PORT)"
+  if com_https; then
+    msg "  Painel na rede: https://$(cfg JAMALIA_PANEL_ADDRESS):$(cfg JAMALIA_HTTPS_PORT)"
+    msg "  O certificado é da CA desta instalação. Para o navegador confiar, importe $(pasta_tls)/ca.crt"
+    msg "  (só o .crt, nunca o ca.key) como autoridade confiável. Passo a passo no README."
+  fi
   msg "  Crie a conta do dono no painel, uma única vez. O código de instalação está no .env:"
   msg "    grep ^JAMALIA_SETUP_TOKEN= $ENV_FILE | cut -d= -f2"
   if wings_instalado; then
@@ -463,6 +577,7 @@ api() {
   curl "${args[@]}" "http://127.0.0.1:$(cfg JAMALIA_API_PORT)/api/v1$2" 2>/dev/null || true
 }
 
+# cadastrar_maquina WINGS_HOST: cadastra a máquina e deixa o config.yml dela em $SESSAO/config.yml.
 cadastrar_maquina() {
   command -v jq >/dev/null 2>&1 || erro "Falta o jq. Peça para o dono da máquina rodar: sudo apt install jq"
   [[ -n "$USUARIO" ]] || erro "Diga o usuário do dono com --usuario NOME. A senha é pedida em seguida."
@@ -477,7 +592,7 @@ cadastrar_maquina() {
   senha=""
   [[ "$code" == 2?? ]] || erro "Não consegui entrar no painel como $USUARIO (resposta $code). Confira usuário e senha."
   LOGADO=1
-  code="$(N="$NOME_MAQUINA" A="$ENDERECO" H="$(instancia)-wings" WP="$(cfg JAMALIA_WINGS_PORT)" SP="$(cfg JAMALIA_WINGS_SFTP_PORT)" \
+  code="$(N="$NOME_MAQUINA" A="$ENDERECO" H="$1" WP="$(cfg JAMALIA_WINGS_PORT)" SP="$(cfg JAMALIA_WINGS_SFTP_PORT)" \
     D="$(pasta_wings)" jq -n '{name: env.N, address: env.A, wingsHost: env.H, wingsPort: (env.WP | tonumber),
       sftpPort: (env.SP | tonumber), dataDir: env.D}' | api POST /machines -)"
   case "$code" in
@@ -488,8 +603,33 @@ cadastrar_maquina() {
   MAQUINA_ID="$(jq -r .machine.id "$SESSAO/resp")"
   (umask 077 && jq -er .wingsConfig "$SESSAO/resp" >"$SESSAO/config.yml")
   : >"$SESSAO/resp"
-  usar_config "$SESSAO/config.yml"
-  msg "Máquina '$NOME_MAQUINA' cadastrada. O config.yml (tem o token da máquina) está em $(pasta_wings), só para o seu usuário."
+}
+
+# Na máquina do painel: cadastra o Wings de outra máquina da rede e monta a pasta para levar até
+# ela, com o config.yml, o certificado da CA (nunca a chave) e o certificado do Wings para o endereço dela.
+pacote_remoto() {
+  endereco_valido "$REMOTO" ||
+    erro "Endereço inválido em --remoto: '$REMOTO'. Use o IP da outra máquina na rede (como 192.168.0.20) ou um nome com ponto."
+  local tls pac
+  tls="$(pasta_tls)"
+  command -v openssl >/dev/null 2>&1 || erro "Falta o openssl. Peça para o dono da máquina rodar: sudo apt install openssl"
+  [[ -f "$tls/ca.key" ]] || erro "Não achei a CA em $tls. Rode de novo: scripts/jamalia.sh instalar --env $ENV_FILE"
+  [[ "$ENDERECO" != 127.0.0.1 ]] || ENDERECO="$REMOTO"
+  if [[ -n "$CONFIG" ]]; then
+    [[ -f "$CONFIG" ]] || erro "Não achei o arquivo $CONFIG."
+    (umask 077 && cp "$CONFIG" "$SESSAO/config.yml")
+  else
+    cadastrar_maquina "$REMOTO"
+  fi
+  pac="$tls/wings-$REMOTO"
+  (umask 077 && mkdir -p "$pac" && cp "$SESSAO/config.yml" "$tls/ca.crt" "$pac/")
+  chmod 700 "$pac"
+  certificado "$pac" wings "$REMOTO"
+  msg "Máquina '$NOME_MAQUINA' cadastrada. Pasta para levar até ela: $pac"
+  msg "  A pasta tem o token da máquina e a chave do Wings: copie só para a outra máquina, por um meio seguro"
+  msg "  (por exemplo: scp -rp $pac USUARIO@$REMOTO:), e apague as cópias que sobrarem pelo caminho."
+  msg "  Lá, com o repositório do Jamalia Cloud: scripts/jamalia.sh wings --config ~/wings-$REMOTO/config.yml"
+  msg "  O painel fala com o Wings de lá na porta $(yaml_valor port "$pac/config.yml"): ela precisa estar aberta para esta máquina."
 }
 
 # Na saída, com ou sem erro: encerra a sessão do dono no painel e apaga a pasta temporária.
@@ -509,7 +649,7 @@ esperar_maquina() {
 
 # Só o Wings, numa máquina sem o painel: os dados vêm do config.yml baixado do painel.
 wings_remoto() {
-  local arq="$1" remoto rede
+  local arq="$1" remoto rede pasta_cfg curl_opc=(-sS -m 5 -o /dev/null) f
   [[ -f "$arq" ]] || erro "Não achei o arquivo $arq."
   remoto="$(yaml_valor remote "$arq")"
   rede="$(yaml_valor name "$arq")"
@@ -518,22 +658,40 @@ wings_remoto() {
   OPC[JAMALIA_WINGS_PORT]="$(yaml_valor port "$arq")"
   OPC[JAMALIA_WINGS_SFTP_PORT]="$(yaml_valor bind_port "$arq")"
   OPC[JAMALIA_WINGS_DIR]="$(yaml_valor root_directory "$arq")"
-  if ! curl -sS -m 5 -o /dev/null "$remoto" 2>/dev/null; then
+  pasta_cfg="$(dirname "$arq")"
+  if [[ "$remoto" == https://* ]]; then
+    for f in ca.crt wings.crt wings.key; do
+      [[ -f "$pasta_cfg/$f" ]] || erro "Falta o $f ao lado do $arq. Copie a pasta inteira que o 'wings --remoto' montou no painel."
+    done
+    # A checagem do certificado continua ligada: o curl confia só na CA da instalação.
+    curl_opc+=(--cacert "$pasta_cfg/ca.crt")
+  fi
+  if ! curl "${curl_opc[@]}" "$remoto" 2>/dev/null; then
     msg "Esta máquina não alcança o painel em $remoto." >&2
-    msg "Hoje o painel só liga o Wings da mesma máquina: sem HTTPS, a API fica fechada em 127.0.0.1." >&2
-    msg "Para ligar outra máquina, o painel precisa estar publicado com HTTPS num endereço que ela alcance." >&2
+    if [[ "$remoto" == https://* ]]; then
+      msg "Confira se o painel está no ar, se a porta HTTPS está aberta para esta máquina e se o endereço é o mesmo do --https." >&2
+    else
+      msg "Esse config.yml é de um Wings na mesma máquina do painel. Para outra máquina, instale o painel" >&2
+      msg "com --https e cadastre esta máquina com o 'wings --remoto' (veja o README)." >&2
+    fi
     erro "Nada foi instalado nem alterado."
   fi
   PORTAS=(JAMALIA_WINGS_PORT JAMALIA_WINGS_SFTP_PORT)
   validar
   verificar
   gerar_env so_wings
-  local rede_painel
-  rede_painel="$(instancia)-internal"
-  if ! docker network inspect "$rede_painel" >/dev/null 2>&1; then
-    docker network create --label io.jamalia.managed=true --label "io.jamalia.instance=$(instancia)" "$rede_painel" >/dev/null
+  if [[ "$remoto" == https://* ]]; then
+    env_set JAMALIA_WINGS_REMOTO true
+  elif ! docker network inspect "$(instancia)-internal" >/dev/null 2>&1; then
+    docker network create --label io.jamalia.managed=true --label "io.jamalia.instance=$(instancia)" "$(instancia)-internal" >/dev/null
   fi
   usar_config "$arq"
+  if [[ "$remoto" == https://* ]]; then
+    local dir
+    dir="$(pasta_wings)"
+    (umask 077 && mkdir -p "$dir/tls" "$dir/ca" && cp "$pasta_cfg/wings.crt" "$pasta_cfg/wings.key" "$dir/tls/" && cp "$pasta_cfg/ca.crt" "$dir/ca/")
+    chmod 600 "$dir/tls/wings.key"
+  fi
   compose_wings up -d
   msg "Wings no ar. Confira em Máquinas, no painel, se esta máquina aparece como respondendo."
 }
@@ -545,13 +703,20 @@ wings() {
   fi
   exige_env
   validar
+  [[ -z "$REMOTO" ]] || com_https ||
+    erro "Para ligar o Wings de outra máquina, instale o painel com HTTPS: scripts/jamalia.sh instalar --env $ENV_FILE --https ENDERECO (veja o README)."
   so_wings || esperar_api
   SESSAO="$(mktemp -d)"
   trap encerrar_sessao EXIT
-  if [[ -n "$CONFIG" ]]; then
+  if [[ -n "$REMOTO" ]]; then
+    pacote_remoto
+    return
+  elif [[ -n "$CONFIG" ]]; then
     usar_config "$CONFIG"
   elif ! wings_instalado; then
-    cadastrar_maquina
+    cadastrar_maquina "$(instancia)-wings"
+    usar_config "$SESSAO/config.yml"
+    msg "Máquina '$NOME_MAQUINA' cadastrada. O config.yml (tem o token da máquina) está em $(pasta_wings), só para o seu usuário."
   fi
   compose_wings up -d
   if [[ -n "$MAQUINA_ID" ]]; then
@@ -620,6 +785,8 @@ desinstalar() {
         msg "Para terminar, o dono da máquina roda: sudo rm -rf -- '$dir'"
       fi
     fi
+    # A pasta da CA só sai se tiver a marca desta instalação.
+    if [[ "$(cat "$(pasta_tls)/$MARCA" 2>/dev/null || true)" == "$inst" ]]; then rm -rf -- "$(pasta_tls)"; fi
     rm -f -- "$ENV_FILE"
     msg "Instalação $inst removida, com o banco e o .env$([[ -d "$dir" ]] || printf ' e a pasta do Wings')."
   else
@@ -660,10 +827,15 @@ while [[ $# -gt 0 ]]; do
   --nome) NOME_MAQUINA="$2" ;;
   --endereco) ENDERECO="$2" ;;
   --config) CONFIG="$(caminho_absoluto "$2")" ;;
+  --https) OPC[JAMALIA_HTTPS]=true && OPC[JAMALIA_PANEL_ADDRESS]="$2" ;;
+  --porta-https) OPC[JAMALIA_HTTPS_PORT]="$2" ;;
+  --remoto) REMOTO="$2" ;;
   *) erro "Opção desconhecida: $1 (veja scripts/jamalia.sh --help)" ;;
   esac
   shift 2
 done
+# Com HTTPS, a porta dele entra nas checagens e vai para o .env.
+! com_https || PORTAS+=(JAMALIA_HTTPS_PORT)
 
 case "$COMANDO" in
 verificar) validar && verificar ;;

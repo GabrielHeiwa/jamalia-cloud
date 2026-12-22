@@ -1,0 +1,30 @@
+# Rotas do HTTPS do painel (Traefik, docker-compose.https.yml).
+# /api/remote vai para a API (é por onde o Wings de outra máquina fala com o painel);
+# o resto vai para o painel web, que repassa /api/v1 para a API como no endereço local.
+http:
+  routers:
+    wings:
+      rule: PathPrefix(`/api/remote`)
+      service: api
+    painel:
+      rule: PathPrefix(`/`)
+      service: web
+  services:
+    api:
+      loadBalancer:
+        servers:
+          - url: http://api:3000
+    web:
+      loadBalancer:
+        servers:
+          - url: http://web:3000
+
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /run/jamalia-tls/painel.crt
+        keyFile: /run/jamalia-tls/painel.key

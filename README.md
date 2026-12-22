@@ -47,7 +47,37 @@ Depois: `scripts/jamalia.sh subir`, `descer` e `estado` (os três enxergam os se
 - **O que o script toca:** só o que leva as duas labels desta instalação (`io.jamalia.managed=true` e `io.jamalia.instance=<prefixo>`). Ele nunca roda `prune` e não mexe em outros projetos.
 - **Rede:** o script não abre portas no roteador nem no firewall. Isso fica com você.
 - **sudo:** o script não usa. Quando falta algo que pede sudo (por exemplo, acesso ao Docker), ele para e mostra o comando para o dono da máquina rodar.
-- **Wings em outra máquina:** copie o repositório para lá e rode `scripts/jamalia.sh wings --config config.yml` com o arquivo baixado em Máquinas. Hoje o painel só liga o Wings da própria máquina (sem HTTPS, a API fica em 127.0.0.1). Então o script confere se alcança o painel e, se não alcançar, para sem instalar nada.
+- **Wings em outra máquina:** precisa do painel em HTTPS na rede local (abaixo).
+
+### HTTPS na rede local e Wings em outra máquina
+
+Sem domínio e sem serviço pago: o script cria uma CA (autoridade certificadora) só desta instalação e assina com ela o certificado do painel e o do Wings de cada outra máquina. Um Traefik na frente do painel atende em HTTPS; o painel local em `http://localhost:8120` continua igual.
+
+1. Na máquina do painel, instale com o IP dela na rede (ou um nome com ponto que aponte para ela):
+
+   ```bash
+   scripts/jamalia.sh instalar --https 192.168.0.10
+   ```
+
+   O painel abre em `https://192.168.0.10:8443` (troque a porta com `--porta-https N`). A CA fica em `~/<prefixo>-tls`, fora do repositório: a pasta só o seu usuário abre e a chave `ca.key` nunca aparece na tela nem sai dali. Rodar de novo com outro endereço gera um certificado novo do painel com a mesma CA; o Wings de outras máquinas precisa ser cadastrado de novo.
+
+2. Cadastre a outra máquina pelo IP dela na rede. O painel só aceita IP de rede local (10.x, 172.16 a 172.31 e 192.168.x) ou nome com ponto que aponte só para um deles:
+
+   ```bash
+   scripts/jamalia.sh wings --usuario dono --remoto 192.168.0.20
+   ```
+
+   O script monta a pasta `~/<prefixo>-tls/wings-192.168.0.20` com o `config.yml` (tem o token da máquina), o certificado da CA (`ca.crt`, nunca a chave) e o certificado e a chave do Wings para esse IP. Use `--pasta-wings` e `--porta-wings` se a outra máquina usar pasta ou porta diferentes.
+
+3. Leve a pasta para a outra máquina por um meio seguro (por exemplo, `scp -rp`) e, lá, com o repositório:
+
+   ```bash
+   scripts/jamalia.sh wings --config ~/wings-192.168.0.20/config.yml
+   ```
+
+   O script confere se alcança o painel pelo HTTPS confiando só na CA da instalação (a checagem de certificado nunca é desligada), copia certificado e chave para a pasta do Wings e sobe só o Wings, com a porta dele aberta para a rede (`JAMALIA_WINGS_BIND_IP`) e o SFTP só nela. Depois apague as cópias da pasta que sobrarem pelo caminho.
+
+Para o navegador confiar no painel, importe o `ca.crt` como autoridade confiável no sistema ou no navegador. O script não faz isso, porque pede administrador. Também não abre portas: a 8443 na máquina do painel e a porta do Wings na outra precisam estar liberadas no firewall da rede local. No WSL, as portas só chegam à rede com o modo de rede espelhado ou um encaminhamento de portas do Windows, os dois feitos pelo dono da máquina.
 
 ## Subir local no WSL (sem o script)
 

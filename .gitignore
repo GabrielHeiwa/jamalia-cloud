@@ -8,3 +8,6 @@ coverage/
 cookies.txt
 maquina.json
 config.yml
+# Chaves e certificados do HTTPS local: ficam fora do repositório, e nunca vão para o git.
+*.key
+*.crt

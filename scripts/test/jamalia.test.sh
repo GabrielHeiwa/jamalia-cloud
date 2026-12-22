@@ -40,7 +40,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
   -o) saida="$2" && shift 2 ;;
   --data-binary) corpo=1 && shift 2 ;;
-  -b | -c | -m | -w | -X | -H) shift 2 ;;
+  -b | -c | -m | -w | -X | -H | --cacert) shift 2 ;;
   -*) shift ;;
   *) url="$1" && shift ;;
   esac
@@ -313,6 +313,81 @@ touch "$TMP/wings/config.yml"
 roda -- instalar --env "$ENV"
 espera "reinstalar com o Wings já ligado sobe o Wings junto" tem "$LOG" "docker-compose.wings.yml up -d"
 espera "reinstalar com o Wings já ligado: a dica repete o --env" tem "$TMP/saida" "scripts/jamalia.sh subir --env $ENV"
+
+echo "E1-02: HTTPS na rede local e Wings em outra máquina"
+roda -- wings --env "$ENV" --usuario dono --remoto 192.168.0.50
+espera "wings --remoto sem HTTPS no painel: explica" bash -c "test $RC -ne 0 && grep -q 'instale o painel com HTTPS' '$TMP/saida'"
+ENVH="$TMP/https.env"
+TLS="$TMP/home/teste-h-tls"
+OPCH=(--env "$ENVH" --prefixo teste-h --porta-web 18150 --porta-api 18151 --porta-banco 15450 --porta-wings 18152 --porta-sftp 12030 --pasta-wings "$TMP/wings-h")
+roda -- instalar "${OPCH[@]}" --https 192.168.0.10 --porta-https 18443
+espera "sem openssl: para, explica e não instala" bash -c "test $RC -ne 0 && grep -q 'Falta o openssl' '$TMP/saida' && test ! -e '$ENVH'"
+# openssl falso: grava chave e certificado de mentira e anota as extensões pedidas.
+falso openssl '
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+  -keyout) echo CHAVE-PRIVADA-FALSA >"$2" && shift 2 ;;
+  -out) echo CERTIFICADO-FALSO >"$2" && shift 2 ;;
+  -extfile) cat "$2" >>"$FAKE_LOG" && shift 2 ;;
+  *) shift ;;
+  esac
+done'
+roda -- instalar "${OPCH[@]}" --https '192.168.0.10;x'
+espera "endereço do painel inválido é recusado" bash -c "test $RC -ne 0 && grep -q 'Endereço do painel inválido' '$TMP/saida'"
+roda -- instalar "${OPCH[@]}" --https 192.168.0.10 --porta-https 18443
+espera "instala com HTTPS" test "$RC" -eq 0
+espera "HTTPS, endereço, porta e pasta da CA vão para o .env" bash -c "grep -qx JAMALIA_HTTPS=true '$ENVH' && grep -qx JAMALIA_PANEL_ADDRESS=192.168.0.10 '$ENVH' && grep -qx JAMALIA_HTTPS_PORT=18443 '$ENVH' && grep -qx 'JAMALIA_TLS_DIR=$TLS' '$ENVH'"
+espera "pasta da CA só para o dono (700)" test "$(stat -c %a "$TLS" 2>/dev/null)" = 700
+espera "chave da CA só para o dono (600)" test "$(stat -c %a "$TLS/ca.key" 2>/dev/null)" = 600
+espera "chave do painel só para o dono (600)" test "$(stat -c %a "$TLS/painel.key" 2>/dev/null)" = 600
+espera "nenhuma chave aparece na saída" nao_tem "$TMP/saida" "CHAVE-PRIVADA-FALSA"
+espera "a CA só assina certificados" tem "$LOG" "basicConstraints=critical,CA:TRUE,pathlen:0"
+espera "o certificado do painel vale para o endereço da rede e para esta máquina" tem "$LOG" "subjectAltName=IP:192.168.0.10,DNS:localhost,IP:127.0.0.1"
+espera "sobe o painel com o HTTPS" tem "$LOG" "-f $RAIZ/docker-compose.yml -f $RAIZ/docker-compose.https.yml up -d --build"
+espera "mostra o endereço HTTPS" tem "$TMP/saida" "Painel na rede: https://192.168.0.10:18443"
+espera "diz qual arquivo da CA importar" tem "$TMP/saida" "$TLS/ca.crt"
+roda -- instalar --env "$ENVH"
+espera "instalar de novo mantém a CA e o certificado do painel" bash -c "test $RC -eq 0 && ! grep -q CA:TRUE '$LOG' && ! grep -q subjectAltName '$LOG'"
+roda -- instalar --env "$ENVH" --https painel.casa.lan
+espera "trocar o endereço do painel: certificado novo, mesma CA" bash -c "! grep -q CA:TRUE '$LOG' && grep -q 'subjectAltName=DNS:painel.casa.lan,' '$LOG' && grep -q 'docker-compose.https.yml restart https' '$LOG'"
+roda -- instalar --env "$ENVH" --https 192.168.0.10
+sed -i "s|^JAMALIA_TLS_DIR=.*|JAMALIA_TLS_DIR=$RAIZ/tls|" "$ENVH"
+roda -- instalar --env "$ENVH"
+espera "pasta da CA dentro do repositório é recusada" bash -c "test $RC -ne 0 && grep -q 'fora do repositório' '$TMP/saida' && test ! -e '$RAIZ/tls'"
+sed -i "s|^JAMALIA_TLS_DIR=.*|JAMALIA_TLS_DIR=$TLS|" "$ENVH"
+espera "chaves nunca vão para o git" grep -qx '\*.key' "$RAIZ/.gitignore"
+
+PAC="$TLS/wings-192.168.0.50"
+config_wings teste-h 18152 12030 "$TMP/wings-rh" | sed 's|^remote: .*|remote: "https://192.168.0.10:18443"|' >"$TMP/config-h.yml"
+jq -n --rawfile c "$TMP/config-h.yml" '{machine: {id: "m2"}, wingsConfig: $c}' >"$TMP/resposta.json"
+ENTRADA="$TMP/senha" roda -- wings --env "$ENVH" --usuario dono --nome "Casa 2" --remoto 192.168.0.50 --pasta-wings "$TMP/wings-rh"
+espera "wings --remoto: cadastra a outra máquina pelo endereço dela" \
+  bash -c "test $RC -eq 0 && jq -e 'select(.wingsHost == \"192.168.0.50\" and .address == \"192.168.0.50\" and .dataDir == \"$TMP/wings-rh\")' '$CORPOS' >/dev/null"
+espera "wings --remoto: pasta para levar só para o dono" bash -c "test \"\$(stat -c %a '$PAC')\" = 700 && test \"\$(stat -c %a '$PAC/config.yml')\" = 600 && test \"\$(stat -c %a '$PAC/wings.key')\" = 600 && test -f '$PAC/ca.crt' && test -f '$PAC/wings.crt'"
+espera "wings --remoto: a chave da CA não vai na pasta" test ! -e "$PAC/ca.key"
+espera "wings --remoto: certificado do Wings para o endereço da outra máquina" tem "$LOG" "subjectAltName=IP:192.168.0.50"
+espera "wings --remoto: não sobe Wings nesta máquina" nao_tem "$LOG" "wings.yml up"
+espera "wings --remoto: token e chaves fora da saída" bash -c "! grep -q -e token-da-maquina-123 -e CHAVE-PRIVADA-FALSA '$TMP/saida'"
+espera "wings --remoto: diz como ligar lá" tem "$TMP/saida" "scripts/jamalia.sh wings --config ~/wings-192.168.0.50/config.yml"
+espera "wings --remoto: encerra a sessão do dono" tem "$LOG" "/api/v1/auth/logout"
+
+ENVR="$TMP/remota-h.env"
+roda -- wings --env "$ENVR" --config "$PAC/config.yml"
+espera "outra máquina com HTTPS sem alcançar o painel: para e não instala" bash -c "test $RC -ne 0 && grep -q 'não alcança o painel em https://192.168.0.10:18443' '$TMP/saida' && test ! -e '$ENVR'"
+espera "outra máquina confere o painel pela CA da instalação, sem desligar a checagem" \
+  bash -c "grep -q -- '--cacert $PAC/ca.crt' '$LOG' && ! grep -qE -- ' (-k|--insecure)( |$)' '$LOG'"
+roda FAKE_REMOTO_OK=1 -- wings --env "$ENVR" --config "$PAC/config.yml"
+espera "outra máquina com HTTPS: sobe só o Wings, aberto para o painel" \
+  bash -c "test $RC -eq 0 && grep -q -- '-f $RAIZ/docker-compose.wings.yml -f $RAIZ/docker-compose.wings-remoto.yml up -d' '$LOG' && ! grep -q 'docker-compose.yml' '$LOG'"
+espera "outra máquina com HTTPS: não cria a rede do painel" nao_tem "$LOG" "network create"
+espera "outra máquina com HTTPS: certificado e CA na pasta do Wings, chave só para o dono" \
+  bash -c "test -f '$TMP/wings-rh/tls/wings.crt' && test \"\$(stat -c %a '$TMP/wings-rh/tls/wings.key')\" = 600 && test -f '$TMP/wings-rh/ca/ca.crt'"
+espera "outra máquina com HTTPS: .env marca o Wings de outra máquina" grep -qx JAMALIA_WINGS_REMOTO=true "$ENVR"
+rm -f "$PAC/ca.crt"
+roda FAKE_REMOTO_OK=1 -- wings --env "$TMP/remota-h2.env" --config "$PAC/config.yml"
+espera "pasta sem a CA: explica e não instala" bash -c "test $RC -ne 0 && grep -q 'Falta o ca.crt' '$TMP/saida' && test ! -e '$TMP/remota-h2.env'"
+roda -- desinstalar --env "$ENVH" --apagar-dados --confirmar teste-h
+espera "desinstalar --apagar-dados apaga a pasta da CA, que tem a marca" bash -c "test $RC -eq 0 && test ! -e '$TLS'"
 
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"
