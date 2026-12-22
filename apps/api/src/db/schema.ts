@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { index, integer, pgSchema, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 export const users = pgTable(
   "users",
@@ -29,3 +29,27 @@ export const sessions = pgTable(
   },
   (table) => [index("sessions_user_id_idx").on(table.userId)],
 );
+
+// Separe o inventário e os segredos das máquinas das tabelas públicas de login.
+export const infra = pgSchema("infra");
+export const machines = infra.table("machines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull().unique(),
+  /** IP ou nome que os jogadores usam para entrar. */
+  address: text("address").notNull(),
+  /** Onde o painel encontra o Wings, e as portas dele. */
+  wingsHost: text("wings_host").notNull(),
+  wingsPort: integer("wings_port").notNull(),
+  sftpPort: integer("sftp_port").notNull(),
+  /** Pasta da máquina onde o Wings guarda dados e mundos. */
+  dataDir: text("data_dir").notNull(),
+  /** Parte pública do token: o Wings se identifica com "<tokenId>.<token>". */
+  tokenId: text("token_id").notNull().unique(),
+  /** Token cifrado com SECRET_KEY (AES-256-GCM); nunca fica em texto puro no banco. */
+  tokenEncrypted: text("token_encrypted").notNull(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  wingsVersion: text("wings_version"),
+  memoryTotalMb: integer("memory_total_mb"),
+  diskFreeMb: integer("disk_free_mb"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
