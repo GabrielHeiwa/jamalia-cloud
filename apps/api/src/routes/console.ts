@@ -6,7 +6,10 @@ import { findSessionUser, SESSION_COOKIE } from "../auth/sessions.js";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, servers } from "../db/schema.js";
-import { publicState } from "./servers.js";
+import { wingsUrl } from "../machines/monitor.js";
+import { decryptSecret } from "../machines/secret-box.js";
+import { type ConsoleFrame, relayWingsConsole, wingsConsoleToken } from "../servers/console.js";
+import { isLiveState, publicState } from "./servers.js";
 
 type Target = { server: typeof servers.$inferSelect; machine: typeof machines.$inferSelect };
 
@@ -20,6 +23,7 @@ declare module "fastify" {
 const CLOSE_NO_SESSION = 4401;
 const CLOSE_NOT_FOUND = 4404;
 const CLOSE_MACHINE_DOWN = 4502;
+const SESSION_RECHECK_MS = 60_000;
 
 /** Aceita só o painel configurado ou o próprio endereço da API; bloqueia sites de fora (CSWSH). */
 export function allowedOrigin(config: Config, origin: string | undefined, host: string | undefined) {
@@ -72,9 +76,57 @@ export const consoleRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
       if (!request.user) return socket.close(CLOSE_NO_SESSION, "Entre no painel");
       const target = request.consoleTarget;
       if (!target) return socket.close(CLOSE_NOT_FOUND, "Servidor não encontrado");
-      socket.send(JSON.stringify({ type: "state", state: publicState(target.server) }));
-      // O repasse do console do Wings chega na próxima parte.
-      socket.close(CLOSE_MACHINE_DOWN, "Console do Wings indisponível");
+      const key = config.secretKey;
+      if (!key) return socket.close(CLOSE_MACHINE_DOWN, "Chave do painel não configurada");
+      const { server, machine } = target;
+      const userId = request.user.id;
+      const cookie = request.cookies[SESSION_COOKIE] ?? "";
+      const send = (frame: ConsoleFrame) => {
+        if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame));
+      };
+      const stateFor = async (live: string) => {
+        const [row] = await db.select().from(servers).where(eq(servers.id, server.id)).limit(1);
+        return row ? publicState(row, isLiveState(live) ? live : undefined) : "offline";
+      };
+
+      send({ type: "state", state: publicState(server) });
+      const relay = relayWingsConsole({
+        url: wingsUrl(machine, `/api/servers/${server.id}/ws`).replace(/^http/, "ws"),
+        origin: config.wingsPanelUrl,
+        token: () =>
+          wingsConsoleToken(decryptSecret(key, machine.tokenEncrypted, machine.tokenId), server.id, userId),
+        stateFor,
+        send,
+        onDown: (reason) => {
+          request.log.warn({ server: server.id, reason }, "console do Wings indisponível");
+          socket.close(CLOSE_MACHINE_DOWN, "Máquina sem resposta");
+        },
+      });
+
+      // Sessão encerrada (sair, expirou) fecha o console também.
+      const recheck = setInterval(async () => {
+        if (!(await findSessionUser(db, cookie).catch(() => null)))
+          socket.close(CLOSE_NO_SESSION, "Sessão encerrada");
+      }, SESSION_RECHECK_MS);
+
+      const fail = (error: string, message: string) => send({ type: "error", error, message });
+      socket.on("message", (data) => {
+        let command: unknown;
+        try {
+          const message = JSON.parse(String(data)) as { type?: unknown; command?: unknown };
+          command = message.type === "command" ? message.command : undefined;
+        } catch {}
+        // Um comando por vez, numa linha só: quebra de linha mandaria um segundo comando escondido.
+        if (typeof command !== "string" || !command.trim() || command.length > 1000 || /[\r\n]/.test(command))
+          return fail("mensagem_invalida", "Envie um comando de uma linha.");
+        if (relay.live !== "running")
+          return fail("servidor_desligado", "Ligue o servidor para mandar comandos.");
+        relay.command(command.trim());
+      });
+      socket.on("close", () => {
+        clearInterval(recheck);
+        relay.close();
+      });
     },
   );
 };

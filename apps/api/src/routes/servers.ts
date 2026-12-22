@@ -13,7 +13,7 @@ import { apiError, ErrorBody } from "./errors.js";
 type ServerRow = typeof servers.$inferSelect;
 type MachineRow = typeof machines.$inferSelect;
 /** Estados que o Wings informa para um servidor já instalado. */
-type LiveState = "offline" | "starting" | "running" | "stopping";
+export type LiveState = "offline" | "starting" | "running" | "stopping";
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Union([schema, Type.Null()]);
 const ServerState = Type.Union([
@@ -93,7 +93,7 @@ function toServer(row: ServerRow, machine: Pick<MachineRow, "address">, live?: L
 const machineDown = (reply: FastifyReply) =>
   apiError(reply, 502, "maquina_indisponivel", "A máquina não respondeu. Confira se o Wings está ligado.");
 
-const isLiveState = (value: unknown): value is LiveState =>
+export const isLiveState = (value: unknown): value is LiveState =>
   value === "offline" || value === "starting" || value === "running" || value === "stopping";
 
 export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> = async (
