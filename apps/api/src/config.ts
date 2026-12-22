@@ -7,9 +7,9 @@ export interface Config {
   cookieSecure: boolean;
   sessionTtlHours: number;
   logLevel: string;
-  /** Limite de CPU de cada servidor de jogo, em % de um núcleo (200 = 2 núcleos; 0 = sem limite). */
+  /** Limite de CPU de cada servidor de jogo, em % de um núcleo (200 = 2 núcleos). Padrão 0: sem limite. */
   gameCpuPercent: number;
-  /** Limite de disco de cada servidor de jogo, em MiB (0 = sem limite). O Wings confere, não o Docker. */
+  /** Limite de disco de cada servidor de jogo, em MiB. Padrão 0: sem limite. O Wings confere, não o Docker. */
   gameDiskMb: number;
   /** Chave de 32 bytes que cifra no banco os tokens das máquinas. Sem ela, não dá para cadastrar máquina. */
   secretKey: Buffer | null;
@@ -79,8 +79,8 @@ export function loadConfig(env: Env = process.env): Config {
     cookieSecure: env.COOKIE_SECURE !== "false",
     sessionTtlHours: integer(env, "SESSION_TTL_HOURS", 168),
     logLevel: env.LOG_LEVEL ?? "info",
-    gameCpuPercent: limit(env, "GAME_CPU_PERCENT", 200),
-    gameDiskMb: limit(env, "GAME_DISK_MB", 20480),
+    gameCpuPercent: limit(env, "GAME_CPU_PERCENT", 0),
+    gameDiskMb: limit(env, "GAME_DISK_MB", 0),
     secretKey: secretKey(env),
     wingsPanelUrl: env.WINGS_PANEL_URL?.trim() || "http://api:3000",
     wingsHost: env.WINGS_HOST?.trim() || "127.0.0.1",

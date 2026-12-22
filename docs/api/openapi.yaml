@@ -266,11 +266,12 @@ paths:
         - `eulaAccepted: false`: o servidor instala e fica em `awaiting_eula`; não liga até
           o dono aceitar em `POST /servers/{serverId}/eula`.
 
-        Limites de cada servidor, iguais para todos e definidos no `.env`:
-        - CPU: `JAMALIA_GAME_CPU_PERCENT`, em % de um núcleo (padrão 200 = 2 núcleos).
-        - Disco: `JAMALIA_GAME_DISK_MB` (padrão 20480). O Docker não limita disco; o Wings soma
-          o tamanho da pasta e, passado o limite, desliga o servidor e não deixa ligar de novo.
-        - `0` desliga o limite.
+        Limites de CPU e disco: por padrão nenhum (`0`), e o servidor usa o que a máquina tiver.
+        A memória é a de `memoryMb`. Quem quiser um teto, igual para todos, define no `.env`:
+        - CPU: `JAMALIA_GAME_CPU_PERCENT`, em % de um núcleo (200 = 2 núcleos).
+        - Disco: `JAMALIA_GAME_DISK_MB`, em MiB (20480 = 20 GiB). O Docker não limita disco; o Wings
+          soma o tamanho da pasta e, passado o limite, desliga o servidor e não deixa ligar de novo.
+        - `0` ou vazio: sem limite.
       x-status: implementado
       requestBody:
         required: true
