@@ -30,7 +30,15 @@ export type NewMachine = Required<
   Pick<Machine, "name" | "address" | "wingsHost" | "wingsPort" | "sftpPort" | "dataDir">
 >;
 
-export type ServerState = "installing" | "install_failed" | "offline" | "starting" | "running" | "stopping";
+export type ServerState =
+  | "installing"
+  | "install_failed"
+  /** Instalado, mas o dono ainda não aceitou a EULA: o painel pede o aceite antes de ligar (E1-08). */
+  | "awaiting_eula"
+  | "offline"
+  | "starting"
+  | "running"
+  | "stopping";
 
 export interface Server {
   id: string;
@@ -42,8 +50,9 @@ export interface Server {
   memoryMb: number;
   port: number;
   /** O que os amigos colam no jogo, ex.: 203.0.113.10:25565. */
-  joinAddress?: string;
+  joinAddress: string;
   state: ServerState;
+  eulaAcceptedAt?: string | null;
   createdAt?: string;
 }
 
@@ -63,7 +72,7 @@ export interface NewServer {
 
 export type PowerAction = "start" | "stop" | "restart";
 
-/** O que as telas usam da API, além do login. Implementado pela API real e pela simulada. */
+/** O que as telas usam da API, além do login. */
 export interface ResourcesApi {
   listMachines(): Promise<Machine[]>;
   listVersions(): Promise<MinecraftVersion[]>;
@@ -71,6 +80,8 @@ export interface ResourcesApi {
   getServer(id: string): Promise<Server>;
   createServer(body: NewServer): Promise<Server>;
   power(id: string, action: PowerAction): Promise<void>;
+  /** E1-08: grava o aceite da EULA e liga o servidor. */
+  acceptEula(id: string): Promise<Server>;
   /** G-06: `confirm` é o nome que o dono digitou; a API recusa com 422 se não for igual. */
   deleteServer(id: string, confirm: string): Promise<void>;
 }

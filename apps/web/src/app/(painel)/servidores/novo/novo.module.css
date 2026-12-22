@@ -51,6 +51,11 @@
   opacity: 0.6;
 }
 
+.none {
+  padding: var(--space-3) var(--space-4);
+  color: var(--ink-2);
+}
+
 .machine input {
   width: 16px;
   height: 16px;

@@ -92,7 +92,7 @@ Os tokens moram em `apps/web/src/app/globals.css`. Este arquivo explica como usa
 - **Line / Line-strong**: bordas de painéis e campos.
 
 ### Named Rules
-**The Estado Rule.** Estado usa sempre ponto + palavra: verde `ok` (Ligado, Respondendo), âmbar `busy` com pulso (Instalando, Ligando, Desligando), cinza `idle` (Desligado), vermelho `danger` (Sem resposta, Falha). Cor nunca aparece sozinha.
+**The Estado Rule.** Estado usa sempre ponto + palavra: verde `ok` (Ligado, Respondendo), âmbar `busy` com pulso (Instalando, Ligando, Desligando), cinza `idle` sem pulso (Desligado, Aguardando EULA), vermelho `danger` (Sem resposta, Falha). Cor nunca aparece sozinha.
 
 **The Perigo Rule.** Vermelho só para apagar e falhas. Apagar abre um diálogo que pede o nome digitado (G-06).
 
@@ -126,6 +126,7 @@ Cantos de 6 px em botões e campos, 10 px em painéis e diálogos, pílula no es
 - **Tabela**: cabeçalho discreto, linhas com borda fina, nome em negrito com detalhe abaixo.
 - **Estado** (`.status`): pílula com ponto, ver The Estado Rule.
 - **Diálogo de apagar**: título com pergunta, consequência em uma frase, campo para digitar o nome, Cancelar e Apagar.
+- **Diálogo da EULA**: mesmo diálogo, sem campo. Título com pergunta, link para a EULA, o que acontece ao aceitar, Agora não e Aceito e quero ligar (botão principal índigo).
 
 ## Do's and Don'ts
 
@@ -139,6 +140,8 @@ Cantos de 6 px em botões e campos, 10 px em painéis e diálogos, pílula no es
 O caminho e o estado ficam acima da navegação local. A seção atual tem texto e sublinhado índigo. O console usa o fundo canvas e a fonte mono para horários e mensagens, com o comando abaixo. Se a pessoa subir para ler o histórico, a chegada de mensagens respeita a posição de leitura.
 
 Em Arquivos, pastas vêm primeiro. A linha inteira identifica o item pelo nome e pelo ícone. Baixar fica separado de abrir. O editor usa fonte mono, o caminho atual e ações explícitas de salvar e voltar.
+
+Criar servidor mostra o endereço real que os amigos vão usar (endereço da máquina e porta), em mono, e a caixa da EULA sempre desmarcada. Sem o aceite, o servidor é instalado e fica Aguardando EULA: a página dele mostra um aviso índigo com Ler e aceitar e abre o diálogo da EULA uma vez, e de novo no botão Ligar.
 
 Em Jogadores, o estado da lista aparece por escrito ao lado do título. O formulário fica acima dos nomes. Remover pede confirmação na própria linha e mantém o nome visível.
 

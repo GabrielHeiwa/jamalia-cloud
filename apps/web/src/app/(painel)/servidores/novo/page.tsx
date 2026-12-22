@@ -17,13 +17,16 @@ const MEMORIAS = [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384];
 const MEMORIA_PADRAO = 4096;
 const carregar = () => Promise.all([api.listMachines(), api.listVersions()]);
 
-// E1-07 e E1-08: criar servidor de Minecraft Java com Paper. O aceite da EULA é sempre do dono.
+// E1-07 e E1-08: criar servidor de Minecraft Java com Paper. O aceite da EULA é sempre do dono: sem ele o
+// servidor é criado e fica aguardando o aceite, que a página do servidor pede antes de ligar.
 export default function NovoServidorPage() {
   const router = useRouter();
   const { data, error: loadError, reload } = useResource(carregar);
   const [machines, versions] = data ?? [];
   const [machineId, setMachineId] = useState<string>();
+  // E1-08: a caixa da EULA começa sempre desmarcada.
   const [eula, setEula] = useState(false);
+  const [port, setPort] = useState("25565");
   const [error, setError] = useState<ApiError>();
   const [sending, setSending] = useState(false);
 
@@ -49,7 +52,7 @@ export default function NovoServidorPage() {
         name: String(form.get("name")).trim(),
         minecraftVersion: String(form.get("version")),
         memoryMb: Number(form.get("memory")),
-        port: Number(form.get("port")),
+        port: Number(port),
         eulaAccepted: eula,
       });
       router.push(`/servidores/${server.id}`);
@@ -78,6 +81,11 @@ export default function NovoServidorPage() {
           <legend className="label">Máquina</legend>
           <div className={styles.machines}>
             {!machines && <span className="skeleton" style={{ height: 56 }} />}
+            {machines?.length === 0 && (
+              <p className={styles.none}>
+                Nenhuma máquina conectada ainda. <Link href="/maquinas/nova">Conectar uma máquina</Link>
+              </p>
+            )}
             {machines?.map((machine) => (
               <label key={machine.id} className={styles.machine} data-disabled={machine.status === "offline"}>
                 <input
@@ -107,6 +115,7 @@ export default function NovoServidorPage() {
             required
             maxLength={64}
             placeholder="Mundo dos amigos"
+            aria-invalid={error?.code === "nome_em_uso"}
           />
           <span className="hint">Só para você reconhecer o servidor no painel.</span>
         </div>
@@ -131,6 +140,7 @@ export default function NovoServidorPage() {
               className="input"
               value={memory ?? ""}
               onChange={(e) => setMemoryPick(Number(e.target.value))}
+              aria-invalid={error?.code === "memoria_insuficiente"}
             >
               {MEMORIAS.map((mb) => (
                 <option key={mb} value={mb} disabled={!fits(mb)}>
@@ -151,14 +161,21 @@ export default function NovoServidorPage() {
               required
               min={1024}
               max={65535}
-              defaultValue={25565}
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
               aria-invalid={error?.code === "porta_em_uso"}
             />
           </div>
         </div>
-        <p className="hint muted">
-          Os amigos entram com o endereço da máquina e esta porta. Se ela não abrir de fora, libere a porta no
-          roteador.
+        <p className="hint muted" data-testid="endereco-previsto">
+          {chosen ? (
+            <>
+              Os amigos vão entrar por <strong className="mono">{`${chosen.address}:${port || "?"}`}</strong>.
+            </>
+          ) : (
+            "Os amigos entram com o endereço da máquina e esta porta."
+          )}{" "}
+          Se a porta não abrir de fora, libere-a no roteador.
         </p>
 
         <div className={styles.eula}>
@@ -173,8 +190,8 @@ export default function NovoServidorPage() {
             </span>
           </label>
           <p className="muted">
-            Todo servidor de Minecraft precisa desse aceite. O painel nunca marca por você: sem ele, o
-            servidor não é criado.
+            Todo servidor de Minecraft precisa desse aceite, e o painel nunca marca por você. Sem ele, o
+            servidor é instalado e o painel pede o aceite antes de ligar.
           </p>
         </div>
 
@@ -189,7 +206,7 @@ export default function NovoServidorPage() {
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={!eula || !chosen || !versions || memory === undefined || sending}
+            disabled={!chosen || !versions || memory === undefined || sending}
           >
             {sending ? "Criando…" : "Criar servidor"}
           </button>

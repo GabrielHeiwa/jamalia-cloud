@@ -1,4 +1,4 @@
-// Rodar em apps/web depois do build com NEXT_PUBLIC_JAMALIA_SIMULADO=false. API de teste local.
+// Rodar em apps/web depois do "pnpm build". API de teste local.
 const { chromium, expect } = require("@playwright/test");
 const { WebSocketServer } = require("next/dist/compiled/ws");
 const { spawn } = require("node:child_process");

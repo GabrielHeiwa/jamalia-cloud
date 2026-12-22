@@ -3,7 +3,7 @@
 import { CircleAlert, Download, FileText, Folder, Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, SIMULADO } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { Ferramenta } from "../ferramenta";
 import styles from "../servidor.module.css";
 import { baixar, enviar, type Item, ler, listar, salvar } from "./arquivos";
@@ -129,9 +129,6 @@ function Arquivos({ id }: { id: string }) {
           </>
         )}
       </div>
-      {SIMULADO && (
-        <span className="muted">Nesta simulação, os arquivos voltam ao exemplo ao recarregar a página.</span>
-      )}
       <div className={styles.row}>
         <strong className={css.path}>{editor?.item.path ?? (path === "/" ? "Pasta inicial" : path)}</strong>
         {(editor || path !== "/") && (

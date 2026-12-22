@@ -3,6 +3,8 @@ import type { Machine, ServerState } from "@/lib/api";
 const SERVER: Record<ServerState, [string, string]> = {
   installing: ["Instalando", "status-busy"],
   install_failed: ["Falha na instalação", "status-bad"],
+  // Parado até o dono agir: cinza, sem pulso.
+  awaiting_eula: ["Aguardando EULA", "status-idle"],
   offline: ["Desligado", "status-idle"],
   starting: ["Ligando", "status-busy"],
   running: ["Ligado", "status-ok"],
