@@ -65,7 +65,7 @@ sed -i -e "s/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=jamalia-teste/" \
 
 Use o [Wings do Pelican v1.0.0](https://github.com/pelican/wings/releases/tag/v1.0.0). O Compose fixa a imagem oficial por digest. A [CVE-2026-52855](https://github.com/advisories/GHSA-pfvc-3p5h-x7h6) descreve uma exposição no Pterodactyl. O [código desta versão do Pelican](https://github.com/pelican/wings/blob/v1.0.0/parser/parser.go#L519-L554) fornece aos modelos apenas a interface de rede do Docker, sem o token. Confira os [avisos do projeto](https://github.com/pelican/wings/security) antes de atualizar.
 
-> **Atenção** O socket do Docker (`/var/run/docker.sock`) dá ao Wings amplo controle da máquina, mesmo rodando sem root. Trate o `config.yml` como senha. Use só em uma máquina de confiança. Até haver HTTPS, o painel fala com o Wings local pela rede Docker e as portas publicadas ficam em `127.0.0.1`.
+> **Atenção** O socket do Docker (`/var/run/docker.sock`) dá ao Wings amplo controle da máquina, mesmo rodando sem root. Trate o `config.yml` como senha. Use só em uma máquina de confiança. O painel fala com o Wings desta máquina pela rede Docker, e as portas publicadas ficam em `127.0.0.1`. Para o Wings de outra máquina, veja abaixo.
 
 O exemplo usa a instalação padrão, `jq` e o `cookies.txt` da sessão do dono criada acima. Para outra instância, ajuste prefixo, pasta, porta da API e as duas portas do Wings nos comandos e no `.env`. Cada instância precisa de pasta própria. Se já tinha um `.env`, adicione os campos novos de `.env.example`, gere a chave de 32 bytes uma única vez e recrie a API com o Compose. Guarde a `JAMALIA_SECRET_KEY` original. Sem ela o painel não recupera os tokens.
 
@@ -99,6 +99,14 @@ O exemplo usa a instalação padrão, `jq` e o `cookies.txt` da sessão do dono 
    ```
 
 O painel consulta o Wings a cada 10 segundos. A máquina fica `online` até passar 30 segundos sem resposta. Sem jogos, o Wings lê o arquivo local, busca uma lista vazia em `GET /api/remote/servers` e chama `POST /api/remote/servers/reset`. Para baixar o mesmo arquivo novamente, use `GET /api/v1/machines/{id}/wings-config` com a sessão do dono. Desça o Wings antes do painel com `docker compose -f docker-compose.wings.yml down`.
+
+### Wings em outra máquina da rede local
+
+O painel só entrega o token a um Wings de outra máquina por HTTPS, e só num endereço da rede local: IPv4 privado (10.x, 172.16 a 172.31, 192.168.x) ou um nome com ponto que aponte só para eles. IP público, loopback, link-local (como `169.254.169.254`), IPv6 e nome sem ponto (que pode ser um container do painel) são recusados com `endereco_nao_permitido`.
+
+- `PANEL_PUBLIC_URL`: endereço HTTPS do painel na rede local, como `https://192.168.0.10:8443`. Sem ele, o cadastro de outra máquina responde `https_desligado`. Ele vai como `remote` no `config.yml` dessa máquina e também abre o console.
+- O `config.yml` dessa máquina liga o HTTPS do Wings com `<dataDir>/tls/wings.crt` e `wings.key`, assinados pela CA da instalação.
+- A API confere o certificado do Wings pela CA da instalação (`NODE_EXTRA_CA_CERTS` apontando para o `ca.crt`). A checagem de TLS nunca é desligada: um Wings com certificado de outra CA fica `offline` e não recebe o token.
 
 ## Desenvolvimento
 

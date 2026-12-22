@@ -132,7 +132,13 @@ paths:
       summary: Cadastra uma máquina e gera o config.yml do Wings dela
       description: |
         Use o host interno do Wings desta instalação (<prefixo>-wings no Compose)
-        e portas distintas para a API do Wings e o SFTP. O nome não pode ficar em
+        e portas distintas para a API do Wings e o SFTP. Para o Wings de outra
+        máquina, o painel precisa estar em HTTPS (`PANEL_PUBLIC_URL`) e o `wingsHost`
+        precisa ser um IPv4 da rede local (10.x, 172.16 a 172.31, 192.168.x) ou um
+        nome com ponto cujos endereços sejam todos da rede local. Nesse caso o painel
+        só fala com o Wings por HTTPS, conferindo o certificado pela CA da instalação,
+        e o `config.yml` liga o HTTPS do Wings (`<dataDir>/tls/wings.crt` e `wings.key`)
+        e aponta `remote` para o `PANEL_PUBLIC_URL`. O nome não pode ficar em
         branco nem conter caracteres de controle. A pasta deve coincidir com JAMALIA_WINGS_DIR.
         Gera o token da máquina, que o painel guarda cifrado (AES-256-GCM com a
         `JAMALIA_SECRET_KEY`). O `config.yml` devolvido tem o token: a tela deve
@@ -164,7 +170,7 @@ paths:
                 properties:
                   machine: { $ref: "#/components/schemas/Machine" }
                   wingsConfig: { type: string, description: "Conteúdo do `config.yml` do Wings, com o token" }
-        "400": { $ref: "#/components/responses/BadRequest" }
+        "400": { description: "`dados_invalidos`; `https_desligado`: Wings de outra máquina sem o painel em HTTPS; `endereco_nao_permitido`: Wings fora da rede local (IP público, loopback, link-local, IPv6 ou nome sem ponto)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { description: "`maquina_ja_existe`: já existe uma máquina com esse nome", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { $ref: "#/components/responses/MachineSetupUnavailable" }
@@ -569,7 +575,7 @@ components:
         memoryReservedMb: { type: integer, description: Soma dos limites de memória dos servidores desta máquina }
         diskFreeMb: { type: [integer, "null"], description: "`null` até o Wings responder a primeira vez" }
         serverCount: { type: integer }
-        wingsHost: { type: string, description: Host interno autorizado neste painel para o Wings, examples: [jamalia-wings] }
+        wingsHost: { type: string, description: "Onde o painel encontra o Wings: o host interno desta instalação (HTTP pela rede do Docker) ou o endereço de outra máquina na rede local (só HTTPS)", examples: [jamalia-wings, "192.168.0.50"] }
         wingsPort: { type: integer, examples: [8140] }
         sftpPort: { type: integer, examples: [2022] }
         dataDir: { type: string, description: Pasta de dados do Wings na máquina }

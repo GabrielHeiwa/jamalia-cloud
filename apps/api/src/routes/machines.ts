@@ -6,6 +6,8 @@ import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, servers } from "../db/schema.js";
+import { isLanHost } from "../machines/lan-host.js";
+import { wingsUsesTls } from "../machines/monitor.js";
 import { decryptSecret, encryptSecret } from "../machines/secret-box.js";
 import { wingsConfigYaml } from "../machines/wings-config.js";
 import { requireUser } from "./auth.js";
@@ -131,10 +133,28 @@ export const machineRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     },
     async (request, reply) => {
       if (!config.secretKey) return missingKey(reply);
-      // Até termos HTTPS, só o Wings local configurado pode receber o token.
       const { name, wingsHost, wingsPort, sftpPort } = request.body;
-      if (!name.trim() || wingsHost !== config.wingsHost || wingsPort === sftpPort) {
-        return apiError(reply, 400, "dados_invalidos", "Confira nome, endereço local do Wings e portas.");
+      if (!name.trim() || wingsPort === sftpPort) {
+        return apiError(reply, 400, "dados_invalidos", "Confira nome, endereço do Wings e portas.");
+      }
+      // O Wings de outra máquina recebe o token só por HTTPS, e só num endereço da rede local.
+      if (wingsHost !== config.wingsHost) {
+        if (!config.panelPublicUrl) {
+          return apiError(
+            reply,
+            400,
+            "https_desligado",
+            "Para ligar o Wings de outra máquina, instale o painel com HTTPS (veja o README).",
+          );
+        }
+        if (!wingsUsesTls(wingsHost) || !(await isLanHost(wingsHost))) {
+          return apiError(
+            reply,
+            400,
+            "endereco_nao_permitido",
+            "Use o IP da outra máquina na rede local (10.x, 172.16 a 172.31 ou 192.168.x) ou um nome com ponto que aponte para ele.",
+          );
+        }
       }
       const tokenId = randomBytes(8).toString("hex");
       const token = randomBytes(32).toString("hex");

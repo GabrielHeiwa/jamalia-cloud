@@ -11,9 +11,17 @@ export const CHECK_INTERVAL_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 5_000;
 const MB = 1024 * 1024;
 
+/**
+ * O Wings desta máquina (nome de container, sem ponto, ou 127.x) fala HTTP pela rede interna do
+ * Docker. Qualquer outro endereço é de outra máquina e só fala HTTPS, com o certificado conferido.
+ */
+export function wingsUsesTls(host: string): boolean {
+  return !/^[A-Za-z0-9-]+$/.test(host) && !/^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
 export function wingsUrl(machine: Pick<Machine, "wingsHost" | "wingsPort">, path: string): string {
   const host = machine.wingsHost.includes(":") ? `[${machine.wingsHost}]` : machine.wingsHost;
-  return `http://${host}:${machine.wingsPort}${path}`;
+  return `${wingsUsesTls(machine.wingsHost) ? "https" : "http"}://${host}:${machine.wingsPort}${path}`;
 }
 
 async function getJson(url: string, token: string): Promise<Record<string, unknown>> {

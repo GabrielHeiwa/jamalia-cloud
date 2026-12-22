@@ -9,8 +9,10 @@ export interface Config {
   logLevel: string;
   /** Chave de 32 bytes que cifra no banco os tokens das máquinas. Sem ela, não dá para cadastrar máquina. */
   secretKey: Buffer | null;
-  /** Endereço do painel visto pelo Wings; vai no config.yml de cada máquina. */
+  /** Endereço do painel visto pelo Wings desta máquina; vai no config.yml dele. */
   wingsPanelUrl: string;
+  /** Endereço HTTPS do painel na rede local, para o Wings de outra máquina. Sem ele, só o Wings local. */
+  panelPublicUrl: string | null;
   /** Rede Docker onde o Wings coloca os servidores de jogo. */
   wingsNetwork: string;
   wingsHost: string;
@@ -48,6 +50,8 @@ export function loadConfig(env: Env = process.env): Config {
   if (setupToken.length < 24) {
     throw new Error("SETUP_TOKEN precisa ter pelo menos 24 caracteres");
   }
+  const panelPublicUrl = httpsOrigin(env, "PANEL_PUBLIC_URL");
+  const panelOrigins = origins(env, "PANEL_ORIGINS", "http://localhost:8120,http://127.0.0.1:8120");
   return {
     host: env.API_HOST ?? "0.0.0.0",
     port: integer(env, "API_PORT", 3000),
@@ -58,12 +62,17 @@ export function loadConfig(env: Env = process.env): Config {
     logLevel: env.LOG_LEVEL ?? "info",
     secretKey: secretKey(env),
     wingsPanelUrl: env.WINGS_PANEL_URL?.trim() || "http://api:3000",
+    panelPublicUrl,
     wingsHost: env.WINGS_HOST?.trim() || "127.0.0.1",
     wingsNetwork: env.WINGS_NETWORK?.trim() || "jamalia-wings",
     paperApiUrl: (env.PAPER_API_URL?.trim() || "https://fill.papermc.io").replace(/\/+$/, ""),
     mojangApiUrl: (env.MOJANG_API_URL?.trim() || "https://api.mojang.com").replace(/\/+$/, ""),
     gameBindIp: ipv4(env, "GAME_BIND_IP", "0.0.0.0"),
-    panelOrigins: origins(env, "PANEL_ORIGINS", "http://localhost:8120,http://127.0.0.1:8120"),
+    // O endereço HTTPS do painel também abre o console.
+    panelOrigins:
+      panelPublicUrl && !panelOrigins.includes(panelPublicUrl)
+        ? [...panelOrigins, panelPublicUrl]
+        : panelOrigins,
   };
 }
 
@@ -88,6 +97,21 @@ function origins(env: Env, name: string, fallback: string): string[] {
       );
   }
   return list;
+}
+
+function httpsOrigin(env: Env, name: string): string | null {
+  const value = env[name]?.trim().replace(/\/+$/, "");
+  if (!value) return null;
+  let valid = false;
+  try {
+    const url = new URL(value);
+    valid = url.protocol === "https:" && url.origin === value;
+  } catch {}
+  if (!valid)
+    throw new Error(
+      `Variável de ambiente ${name} precisa ser um endereço HTTPS, como https://192.168.0.10:8443`,
+    );
+  return value;
 }
 
 function secretKey(env: Env): Buffer | null {

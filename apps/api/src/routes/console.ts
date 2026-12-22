@@ -8,6 +8,7 @@ import type { Db } from "../db/client.js";
 import { machines, servers } from "../db/schema.js";
 import { wingsUrl } from "../machines/monitor.js";
 import { decryptSecret } from "../machines/secret-box.js";
+import { panelUrlForWings } from "../machines/wings-config.js";
 import { type ConsoleFrame, relayWingsConsole, wingsConsoleToken } from "../servers/console.js";
 import { isLiveState, publicState } from "./servers.js";
 
@@ -92,7 +93,7 @@ export const consoleRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
       send({ type: "state", state: publicState(server) });
       const relay = relayWingsConsole({
         url: wingsUrl(machine, `/api/servers/${server.id}/ws`).replace(/^http/, "ws"),
-        origin: config.wingsPanelUrl,
+        origin: panelUrlForWings(machine, config),
         token: () =>
           wingsConsoleToken(decryptSecret(key, machine.tokenEncrypted, machine.tokenId), server.id, userId),
         stateFor,
