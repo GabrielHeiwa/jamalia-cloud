@@ -14,6 +14,10 @@ export interface Config {
   /** Rede Docker onde o Wings coloca os servidores de jogo. */
   wingsNetwork: string;
   wingsHost: string;
+  /** API de downloads do Paper (Fill v3). Nos testes, aponta para um servidor falso. */
+  paperApiUrl: string;
+  /** IP da máquina onde a porta do jogo abre. 0.0.0.0 deixa os amigos entrarem (E1-12). */
+  gameBindIp: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -52,7 +56,17 @@ export function loadConfig(env: Env = process.env): Config {
     wingsPanelUrl: env.WINGS_PANEL_URL?.trim() || "http://api:3000",
     wingsHost: env.WINGS_HOST?.trim() || "127.0.0.1",
     wingsNetwork: env.WINGS_NETWORK?.trim() || "jamalia-wings",
+    paperApiUrl: (env.PAPER_API_URL?.trim() || "https://fill.papermc.io").replace(/\/+$/, ""),
+    gameBindIp: ipv4(env, "GAME_BIND_IP", "0.0.0.0"),
   };
+}
+
+function ipv4(env: Env, name: string, fallback: string): string {
+  const value = env[name]?.trim() || fallback;
+  if (!/^(\d{1,3})(\.\d{1,3}){3}$/.test(value) || value.split(".").some((part) => Number(part) > 255)) {
+    throw new Error(`Variável de ambiente ${name} precisa ser um IPv4, como 0.0.0.0`);
+  }
+  return value;
 }
 
 function secretKey(env: Env): Buffer | null {
