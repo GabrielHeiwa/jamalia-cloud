@@ -7,8 +7,8 @@ export type Item = {
   editable?: boolean;
   size?: number;
 };
-const mib = 1024 * 1024;
-const limite = "O editor aceita texto de até 2 MiB. Use Baixar para arquivos maiores.";
+export const mib = 1024 * 1024;
+export const limiteEditor = "O editor aceita texto de até 2 MiB. Use Baixar para arquivos maiores.";
 async function pedido(id: string, route: string, path: string, init?: RequestInit) {
   const url = `/api/v1/servers/${encodeURIComponent(id)}/files${route}?${new URLSearchParams({ path })}`;
   const r = await fetch(url, init).catch(() => {
@@ -39,7 +39,7 @@ export async function ler(id: string, path: string) {
 
 export async function salvar(id: string, path: string, text: string) {
   const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  if (blob.size > 2 * mib) throw new Error(limite);
+  if (blob.size > 2 * mib) throw new Error(limiteEditor);
   await pedido(id, "/content", path, { method: "PUT", body: blob });
 }
 
