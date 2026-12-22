@@ -18,6 +18,14 @@ MIN_MEM_MB="${JAMALIA_MIN_MEM_MB:-3072}"
 MIN_DISK_MB="${JAMALIA_MIN_DISK_MB:-10240}"
 ESPERA_API_S="${JAMALIA_ESPERA_API_S:-180}"
 
+# O Compose dá preferência às variáveis do terminal sobre o --env-file. As JAMALIA_* e COMPOSE_*
+# exportadas no terminal deixam de ir para os comandos filhos: um JAMALIA_INSTANCE esquecido no
+# terminal não faz o docker compose cair em outra instalação. Vale só o .env.
+for v in $(compgen -e); do
+  [[ "$v" != JAMALIA_* && "$v" != COMPOSE_* ]] || export -n "${v?}"
+done
+unset v
+
 PORTAS=(JAMALIA_WEB_PORT JAMALIA_API_PORT JAMALIA_DB_PORT JAMALIA_WINGS_PORT JAMALIA_WINGS_SFTP_PORT)
 declare -A PADRAO=([JAMALIA_INSTANCE]=jamalia [JAMALIA_WEB_PORT]=8120 [JAMALIA_API_PORT]=8130
   [JAMALIA_DB_PORT]=5440 [JAMALIA_WINGS_PORT]=8140 [JAMALIA_WINGS_SFTP_PORT]=2022)
@@ -26,6 +34,7 @@ declare -A OPCAO_DA_PORTA=([JAMALIA_WEB_PORT]=--porta-web [JAMALIA_API_PORT]=--p
 declare -A NOME_DA_PORTA=([JAMALIA_WEB_PORT]=painel [JAMALIA_API_PORT]=API [JAMALIA_DB_PORT]=banco
   [JAMALIA_WINGS_PORT]=Wings [JAMALIA_WINGS_SFTP_PORT]="SFTP do Wings")
 declare -A OPC=()
+NOSSA=nao
 
 uso() {
   cat <<'EOF'
@@ -86,7 +95,8 @@ segredo() { head -c "$1" /dev/urandom | od -An -vtx1 | tr -d ' \n'; }
 
 # --- Docker: tudo filtrado pelas duas labels desta instalação -------------------------------
 
-compose() { docker compose --project-directory "$RAIZ" --env-file "$ENV_FILE" -f "$RAIZ/docker-compose.yml" "$@"; }
+# O projeto do Compose é sempre o prefixo do .env (as variáveis do terminal já não chegam ao Docker).
+compose() { COMPOSE_PROJECT_NAME="$(instancia)" docker compose --project-directory "$RAIZ" --env-file "$ENV_FILE" -f "$RAIZ/docker-compose.yml" "$@"; }
 
 # Filtro das duas labels juntas: io.jamalia.managed=true e io.jamalia.instance=<prefixo>.
 filtro() { printf -- '--filter\nlabel=io.jamalia.managed=true\n--filter\nlabel=io.jamalia.instance=%s\n' "$(instancia)"; }
@@ -96,6 +106,19 @@ ids_do_jamalia() {
   local f=()
   mapfile -t f < <(filtro)
   docker "$@" -q "${f[@]}"
+}
+
+# A instalação com este prefixo é esta mesma? Só quando o .env já tem a senha do banco (o
+# .env.example copiado à mão vem sem ela) e os containers com as duas labels foram subidos
+# desta pasta (label do Compose com a pasta de origem). Sem containers, vale o .env.
+instalacao_desta_pasta() {
+  [[ -n "$(env_get JAMALIA_DB_PASSWORD)" ]] || return 1
+  local f=() p fisica
+  fisica="$(cd "$RAIZ" && pwd -P)"
+  mapfile -t f < <(filtro)
+  while IFS= read -r p || [[ -n "$p" ]]; do
+    [[ -z "$p" || "$p" == "$RAIZ" || "$p" == "$fisica" ]] || return 1
+  done < <(docker ps -a "${f[@]}" --format '{{index .Labels "com.docker.compose.project.working_dir"}}' 2>/dev/null)
 }
 
 # --- Checagens (E1-03) ------------------------------------------------------------------
@@ -133,7 +156,7 @@ porta_ocupada() {
 
 # Porta publicada por um container desta mesma instalação (rodar o instalar de novo não falha).
 porta_nossa() {
-  [[ -f "$ENV_FILE" ]] || return 1
+  [[ "$NOSSA" == sim ]] || return 1
   local f=()
   mapfile -t f < <(filtro)
   docker ps "${f[@]}" --format '{{.Ports}}' 2>/dev/null | grep -E "[:.]$1->" >/dev/null
@@ -148,6 +171,7 @@ pasta_existente() {
 
 verificar() {
   local faltas=() resumo=() info
+  NOSSA=nao
   if ! command -v docker >/dev/null 2>&1; then
     faltas+=("Docker não encontrado. Instale o Docker Engine: https://docs.docker.com/engine/install/")
   elif ! info="$(docker info --format '{{.ServerVersion}}' 2>&1)"; then
@@ -160,9 +184,16 @@ verificar() {
     faltas+=("Falta o Docker Compose v2 (comando 'docker compose'): https://docs.docker.com/compose/install/linux/")
   else
     resumo+=("Docker $info")
-    # Sem .env, é instalação nova: o prefixo não pode ser de outra instalação já nesta máquina.
-    if [[ ! -f "$ENV_FILE" && -n "$(ids_do_jamalia ps -a)$(ids_do_jamalia volume ls)" ]]; then
-      faltas+=("Já existe uma instalação com o prefixo '$(instancia)' nesta máquina (de outra pasta ou outro .env). Escolha outro com --prefixo NOME.")
+    # Instalação nova (sem .env, .env feito à mão ou de outra cópia): o prefixo não pode ser de
+    # outra instalação já nesta máquina.
+    if instalacao_desta_pasta; then
+      NOSSA=sim
+    elif [[ -n "$(ids_do_jamalia ps -a)$(ids_do_jamalia volume ls)" ]]; then
+      if [[ -f "$ENV_FILE" ]]; then
+        faltas+=("O prefixo '$(instancia)' do $ENV_FILE já é de outra instalação nesta máquina (de outra pasta ou outro .env). Troque o JAMALIA_INSTANCE nesse arquivo ou use um .env novo com --env e --prefixo NOME.")
+      else
+        faltas+=("Já existe uma instalação com o prefixo '$(instancia)' nesta máquina (de outra pasta ou outro .env). Escolha outro com --prefixo NOME.")
+      fi
     fi
   fi
   command -v curl >/dev/null 2>&1 || faltas+=("Falta o curl. Peça para o dono da máquina rodar: sudo apt install curl")

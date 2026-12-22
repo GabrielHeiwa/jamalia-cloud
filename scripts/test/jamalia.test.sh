@@ -26,7 +26,8 @@ case "$1 ${2:-}" in
   "info "*) [[ -z "${FAKE_DOCKER_INFO_ERRO:-}" ]] || { echo "$FAKE_DOCKER_INFO_ERRO" >&2; exit 1; }; echo 27.5.1 ;;
   "compose version") [[ -z "${FAKE_SEM_COMPOSE:-}" ]] || exit 1; echo "Docker Compose version v2.30.0" ;;
   "ps "* | "volume ls" | "network ls" | "image ls")
-    if [[ " $* " == *" -q "* ]]; then printf "%s" "${FAKE_IDS:-}"; else printf "%s" "${FAKE_PORTS:-}"; fi ;;
+    if [[ "$*" == *working_dir* ]]; then printf "%s" "${FAKE_PASTA:-}"
+    elif [[ " $* " == *" -q "* ]]; then printf "%s" "${FAKE_IDS:-}"; else printf "%s" "${FAKE_PORTS:-}"; fi ;;
 esac'
 falso docker "$DOCKER_FALSO"
 falso ss 'printf "%s" "${FAKE_SS:-}"'
@@ -136,6 +137,32 @@ espera "instalar de novo: a porta da própria instalação não conta como ocupa
 ENV2="$TMP/outra.env"
 roda -- instalar --env "$ENV2" --prefixo teste-y --porta-web 18121 --porta-api 18131 --porta-banco 15441 --porta-wings 18141 --porta-sftp 12023 --pasta-wings "$TMP/wings2"
 espera "outra instalação ganha chaves diferentes" test "$(sed -n 's/^JAMALIA_SECRET_KEY=//p' "$ENV")" != "$(sed -n 's/^JAMALIA_SECRET_KEY=//p' "$ENV2")"
+
+echo "Revisor: .env feito à mão em outra cópia do repositório"
+ENVM="$TMP/mao.env"
+cp "$RAIZ/.env.example" "$ENVM"
+sed -i 's/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=teste-m/' "$ENVM"
+roda FAKE_IDS="abc123" -- instalar --env "$ENVM" --pasta-wings "$TMP/wings-m"
+espera ".env feito à mão com prefixo de outra instalação: para" test "$RC" -ne 0
+espera ".env feito à mão com prefixo de outra instalação: não sobe nada" nao_tem "$LOG" " up -d"
+espera ".env feito à mão com prefixo de outra instalação: diz como trocar" tem "$TMP/saida" "Troque o JAMALIA_INSTANCE nesse arquivo"
+roda -- instalar --env "$ENVM" --pasta-wings "$TMP/wings-m"
+espera ".env feito à mão com prefixo livre: instala" test "$RC" -eq 0
+roda FAKE_IDS="abc123" FAKE_PASTA="/outra/copia" -- instalar --env "$ENV"
+espera ".env com senha, mas containers subidos de outra pasta: para" test "$RC" -ne 0
+espera ".env com senha, mas containers subidos de outra pasta: não sobe nada" nao_tem "$LOG" " up -d"
+roda FAKE_IDS="abc123" FAKE_PASTA="$RAIZ" -- instalar --env "$ENV"
+espera ".env com senha e containers desta pasta: instala de novo" test "$RC" -eq 0
+
+echo "Revisor: variável JAMALIA_* exportada no terminal"
+falso docker 'printf "amb=%s %s\n" "${JAMALIA_INSTANCE:-}" "$*" >>"$FAKE_LOG"'"$DOCKER_FALSO"
+roda JAMALIA_INSTANCE=outra -- instalar "${OPCS[@]}"
+espera "instalar com JAMALIA_INSTANCE=outra no terminal: o Compose não troca de instalação" \
+  bash -c "grep -E '^amb=.* compose .* up -d' '$LOG' >/dev/null && ! grep -E '^amb=outra compose ' '$LOG' | grep -qvE -- '(-p|--project-name) teste-x'"
+falso docker 'printf "projeto=%s %s\n" "${COMPOSE_PROJECT_NAME:-}" "$*" >>"$FAKE_LOG"'"$DOCKER_FALSO"
+roda COMPOSE_PROJECT_NAME=outra -- instalar "${OPCS[@]}"
+espera "instalar com COMPOSE_PROJECT_NAME=outra no terminal: o projeto é o prefixo do .env" grep -qE '^projeto=teste-x compose .* up -d' "$LOG"
+falso docker "$DOCKER_FALSO"
 
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"
