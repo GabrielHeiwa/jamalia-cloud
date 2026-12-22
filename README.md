@@ -41,7 +41,7 @@ Numa máquina Linux (ou Ubuntu no WSL) com Docker e Docker Compose v2, na pasta 
 
    O `--endereco` é o IP que os jogadores usam para entrar (padrão: 127.0.0.1, só esta máquina).
 
-Depois: `scripts/jamalia.sh subir`, `descer` e `estado`. Para remover: `scripts/jamalia.sh desinstalar` remove containers, redes e imagens desta instalação e guarda banco, mundos salvos e `.env`. Com `--apagar-dados`, apaga também esses dados.
+Depois: `scripts/jamalia.sh subir`, `descer` e `estado` (os três enxergam os servidores de jogo pela label da instalação). Para remover: `scripts/jamalia.sh desinstalar` remove containers, redes e imagens desta instalação e guarda banco, mundos salvos e `.env`. Com `--apagar-dados`, apaga também esses dados; a pasta do Wings só sai se for a gravada no `.env` e tiver a marca `.jamalia-instalacao` criada pelo `instalar`. As imagens do Wings, do Java dos jogos e do banco ficam no Docker (cerca de 1 GB), porque outras instalações podem usá-las. Rodar o `instalar` de novo depois de um `desinstalar` sem `--apagar-dados` religa o Wings junto.
 
 - **Prefixo e portas:** `scripts/jamalia.sh instalar --prefixo teste --porta-web 18120 --porta-api 18130 --porta-banco 15440 --porta-wings 18140 --porta-sftp 12022 --env .env.teste` cria uma segunda instalação ao lado da primeira. Use o mesmo `--env` nos outros comandos. Veja todas as opções com `scripts/jamalia.sh --help`.
 - **O que o script toca:** só o que leva as duas labels desta instalação (`io.jamalia.managed=true` e `io.jamalia.instance=<prefixo>`). Ele nunca roda `prune` e não mexe em outros projetos.
@@ -51,16 +51,20 @@ Depois: `scripts/jamalia.sh subir`, `descer` e `estado`. Para remover: `scripts/
 
 ## Subir local no WSL (sem o script)
 
-Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta do repositório.
+Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta do repositório. Prefira o [script](#instalar-com-o-script): ele faz estes passos e confere a máquina antes.
 
-1. Crie o `.env` com senhas novas (ele nunca vai para o git):
+1. Crie o `.env` com senhas novas (ele nunca vai para o git). Se já existe um `.env` nesta pasta, pule este passo: criar de novo troca as chaves e o painel perde o acesso ao banco e às máquinas.
 
    ```bash
-   cp .env.example .env
-   sed -i "s/^JAMALIA_DB_PASSWORD=.*/JAMALIA_DB_PASSWORD=$(openssl rand -hex 24)/" .env
-   sed -i "s/^JAMALIA_SETUP_TOKEN=.*/JAMALIA_SETUP_TOKEN=$(openssl rand -hex 24)/" .env
-   sed -i "s/^JAMALIA_SECRET_KEY=.*/JAMALIA_SECRET_KEY=$(openssl rand -hex 32)/" .env
+   if [ -e .env ]; then echo "Já existe um .env aqui: pule este passo."; else
+     cp .env.example .env && chmod 600 .env
+     sed -i "s/^JAMALIA_DB_PASSWORD=.*/JAMALIA_DB_PASSWORD=$(openssl rand -hex 24)/" .env
+     sed -i "s/^JAMALIA_SETUP_TOKEN=.*/JAMALIA_SETUP_TOKEN=$(openssl rand -hex 24)/" .env
+     sed -i "s/^JAMALIA_SECRET_KEY=.*/JAMALIA_SECRET_KEY=$(openssl rand -hex 32)/" .env
+   fi
    ```
+
+   Se esta máquina já tem outra instalação do Jamalia (de outra pasta ou de outro `.env`), troque antes o prefixo e as portas, como em [Segunda instalação](#segunda-instalação-na-mesma-máquina) abaixo. Com o mesmo prefixo, o `docker compose up` toma os containers e o banco da outra. O `scripts/jamalia.sh instalar` confere isso e para com um aviso, mesmo com um `.env` feito à mão.
 
 2. Suba o banco, a API e o painel. As portas ficam no `.env` (painel na 8120, API na 8130 e banco na 5440, só nesta máquina):
 
@@ -89,7 +93,9 @@ Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta
 
 O Compose só cria o que leva o prefixo da instância (`jamalia-` por padrão) e a label `io.jamalia.managed=true`; nada de outros projetos é tocado.
 
-**Segunda instalação na mesma máquina** (para testar sem derrubar a principal): use outra pasta e, no `.env` dela, mude o prefixo e as portas. Exemplo:
+### Segunda instalação na mesma máquina
+
+Para testar sem derrubar a principal, use outra pasta e, no `.env` dela, mude o prefixo e as portas. Exemplo:
 
 ```bash
 sed -i -e "s/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=jamalia-teste/" \
