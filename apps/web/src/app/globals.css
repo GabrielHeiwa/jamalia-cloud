@@ -132,7 +132,7 @@ a {
     border-color 150ms var(--ease);
 }
 
-.btn:hover {
+.btn:hover:where(:not(:disabled)) {
   background: var(--rail);
 }
 
