@@ -198,7 +198,7 @@ paths:
     get:
       tags: [Servidores]
       summary: Versões do Minecraft Java com Paper disponíveis para criar servidor
-      x-status: planejado
+      x-status: implementado
       responses:
         "200":
           description: Da mais nova para a mais antiga
@@ -210,11 +210,12 @@ paths:
                 properties:
                   versions: { type: array, items: { $ref: "#/components/schemas/MinecraftVersion" } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "502": { description: "`paper_indisponivel`: a lista de versões do Paper não respondeu", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /servers:
     get:
       tags: [Servidores]
       summary: Lista os servidores de jogo
-      x-status: planejado
+      x-status: implementado
       responses:
         "200":
           description: Servidores
@@ -227,10 +228,17 @@ paths:
       summary: Cria um servidor de Minecraft Java com Paper (E1-07, E1-08)
       description: |
         A instalação roda em segundo plano: o servidor nasce com `state: installing`
-        e o progresso aparece no console. O dono precisa marcar o aceite da EULA do
-        Minecraft (https://aka.ms/MinecraftEULA); o painel nunca aceita por ele.
-        A lista de jogadores permitidos já nasce ligada (E1-13).
-      x-status: planejado
+        e o progresso aparece no console. O servidor roda numa imagem fixada por digest,
+        com limite de memória e só a porta do jogo aberta (no IP `JAMALIA_GAME_BIND_IP`
+        do `.env`, padrão `0.0.0.0`). A lista de jogadores permitidos já nasce ligada (E1-13).
+
+        EULA do Minecraft (https://aka.ms/MinecraftEULA, E1-08): o painel nunca aceita
+        pelo dono.
+        - `eulaAccepted: true`: a API grava `eula.txt` com `eula=true`, a data e quem
+          aceitou, e o servidor liga quando a instalação termina.
+        - `eulaAccepted: false`: o servidor instala e fica em `awaiting_eula`; não liga até
+          o dono aceitar em `POST /servers/{serverId}/eula`.
+      x-status: implementado
       requestBody:
         required: true
         content:
@@ -244,20 +252,22 @@ paths:
                 minecraftVersion: { type: string, examples: ["1.21.4"] }
                 memoryMb: { type: integer, minimum: 1024, maximum: 65536, examples: [4096] }
                 port: { type: integer, minimum: 1024, maximum: 65535, examples: [25565] }
-                eulaAccepted: { type: boolean, description: "Precisa ser `true`" }
+                eulaAccepted: { type: boolean, description: "Aceite da EULA do Minecraft marcado pelo dono" }
       responses:
         "202": { description: Criado; instalação em andamento, content: { application/json: { schema: { $ref: "#/components/schemas/Server" } } } }
-        "400": { $ref: "#/components/responses/BadRequest" }
+        "400": { description: "`dados_invalidos` ou `versao_indisponivel` (versão fora do catálogo)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "409": { description: "`porta_em_uso` ou `memoria_insuficiente` na máquina escolhida", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "422": { description: "`eula_nao_aceita`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "502": { $ref: "#/components/responses/MachineUnavailable" }
+        "404": { description: "`nao_encontrado`: a máquina não existe", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`nome_em_uso`, `porta_em_uso` ou `memoria_insuficiente` na máquina escolhida", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "`maquina_indisponivel` ou `paper_indisponivel`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { $ref: "#/components/responses/MachineSetupUnavailable" }
   /servers/{serverId}:
     parameters: [{ $ref: "#/components/parameters/ServerId" }]
     get:
       tags: [Servidores]
       summary: Detalhes e estado de um servidor
-      x-status: planejado
+      description: O estado vem ao vivo do Wings; sem resposta dele, vale o último estado conhecido.
+      x-status: implementado
       responses:
         "200": { description: Servidor, content: { application/json: { schema: { $ref: "#/components/schemas/Server" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -270,7 +280,7 @@ paths:
         Se estiver ligado, é desligado antes. Confirmação (G-06): a tela pede ao dono que
         digite o nome do servidor e manda esse nome em `confirm`; a API confere de novo e
         recusa com `confirmacao_invalida` se não for igual. Sem `confirm`, nada é apagado.
-      x-status: planejado
+      x-status: implementado
       parameters: [{ name: confirm, in: query, required: true, description: Nome exato do servidor, schema: { type: string } }]
       responses:
         "204": { description: Servidor apagado }
@@ -287,18 +297,41 @@ paths:
       description: |
         Responde logo; a mudança de estado chega pelo console (`type: state`).
         `stop` salva o mundo pelo comando do jogo antes de desligar.
-      x-status: planejado
+        Sem o aceite da EULA, só `stop` é aceito.
+      x-status: implementado
       requestBody:
         required: true
         content:
           application/json:
             schema: { type: object, required: [action], properties: { action: { type: string, enum: [start, stop, restart] } } }
       responses:
-        "202": { description: Pedido aceito }
+        "202": { description: "Pedido aceito, sem corpo" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`servidor_instalando`, `instalacao_falhou` ou `eula_pendente` (aceite a EULA antes de ligar)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
+  /servers/{serverId}/eula:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    post:
+      tags: [Servidores]
+      summary: Aceita a EULA do Minecraft depois de criar (E1-08)
+      description: |
+        Para servidores em `awaiting_eula`. A API grava `eula.txt` com `eula=true`,
+        registra a data e quem aceitou e liga o servidor.
+      x-status: implementado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [accepted], properties: { accepted: { type: boolean } } }
+      responses:
+        "202": { description: Aceite gravado; o servidor está ligando, content: { application/json: { schema: { $ref: "#/components/schemas/Server" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`servidor_instalando` ou `instalacao_falhou`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`eula_nao_aceita`: `accepted` veio `false`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { $ref: "#/components/responses/MachineUnavailable" }
   /servers/{serverId}/console:
     parameters: [{ $ref: "#/components/parameters/ServerId" }]
@@ -307,37 +340,48 @@ paths:
       summary: Console ao vivo por WebSocket (E1-10)
       description: |
         Abrir com `new WebSocket("ws://<painel>/api/v1/servers/{serverId}/console")`.
-        O navegador envia o cookie de sessão; a API confere a sessão e a origem
-        (`Origin` igual ao endereço do painel) antes de aceitar.
+        O navegador envia o cookie de sessão. Antes de aceitar, a API confere a origem:
+        `Origin` precisa estar em `JAMALIA_PANEL_ORIGINS` (`.env`, padrão
+        `http://localhost:8120,http://127.0.0.1:8120`) ou ser o próprio endereço da API;
+        senão responde HTTP 403 `origem_invalida` sem abrir a conexão.
 
         Mensagens são JSON, uma por quadro:
-        - Ao conectar, a API manda as últimas 200 linhas (`log`) e o estado atual (`state`).
+        - Ao conectar, a API manda o estado atual (`state`) e, com o servidor ligado,
+          as últimas linhas do console (`log`, até 150, o padrão do Wings).
         - API para o painel: `ConsoleLog`, `ConsoleState`, `ConsoleStats`, `ConsoleError`.
         - Painel para a API: `ConsoleCommand`.
+        - Códigos de `ConsoleError`: `mensagem_invalida` (comando vazio, com quebra de
+          linha ou acima de 1000 caracteres), `servidor_desligado`, `erro_na_maquina` e
+          `muitas_mensagens`.
 
-        Fechamentos: 4401 sem sessão, 4404 servidor não existe, 4502 máquina não responde.
+        Fechamentos (a conexão abre e logo fecha com o código):
+        - 4401: sem sessão, ou a sessão acabou (conferida a cada minuto);
+        - 4404: o servidor não existe;
+        - 4502: a máquina não responde.
+
         O painel deve reconectar sozinho com espera crescente.
-      x-status: planejado
+      x-status: implementado
       responses:
         "101": { description: Conexão WebSocket aberta }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { $ref: "#/components/responses/NotFound" }
+        "403": { description: "`origem_invalida`: o console foi aberto fora do painel", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /servers/{serverId}/files:
     parameters: [{ $ref: "#/components/parameters/ServerId" }]
     get:
       tags: [Arquivos]
       summary: Lista uma pasta do servidor (E1-11)
-      x-status: planejado
+      x-status: implementado
       parameters: [{ name: path, in: query, schema: { type: string, default: / } }]
       responses:
         "200":
           description: Itens da pasta, pastas primeiro
           content:
             application/json:
-              schema: { type: object, required: [path, entries], properties: { path: { type: string }, entries: { type: array, items: { $ref: "#/components/schemas/FileEntry" } } } }
+              schema: { type: object, required: [path, entries], properties: { path: { type: string, description: "Pasta listada; `/` é a raiz" }, entries: { type: array, items: { $ref: "#/components/schemas/FileEntry" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
   /servers/{serverId}/files/content:
     parameters:
       - { $ref: "#/components/parameters/ServerId" }
@@ -345,17 +389,20 @@ paths:
     get:
       tags: [Arquivos]
       summary: Lê um arquivo de texto para editar
-      x-status: planejado
+      x-status: implementado
       responses:
         "200": { description: Conteúdo em UTF-8, content: { text/plain: { schema: { type: string } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "413": { description: "`arquivo_grande`: acima de 2 MiB, use o download", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "415": { description: "`arquivo_binario`: não é texto, use o download", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "400": { description: "`caminho_invalido`: o caminho é uma pasta ou sai da pasta do servidor", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
     put:
       tags: [Arquivos]
       summary: Salva um arquivo de texto (cria se não existir)
-      x-status: planejado
+      x-status: implementado
       requestBody:
         required: true
         content: { text/plain: { schema: { type: string, maxLength: 2097152 } } }
@@ -363,13 +410,19 @@ paths:
         "204": { description: Salvo }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { description: "`envio_grande`: acima de 2 MiB", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
   /servers/{serverId}/files/upload:
     parameters: [{ $ref: "#/components/parameters/ServerId" }]
     post:
       tags: [Arquivos]
       summary: Envia um ou mais arquivos para uma pasta
-      description: Arquivo com o mesmo nome é substituído. Limite de 100 MiB por pedido.
-      x-status: planejado
+      description: |
+        Arquivo com o mesmo nome é substituído. Limite de 100 MiB por pedido.
+        A API lê todos os arquivos antes de gravar: se um nome for inválido ou o envio
+        passar do limite, nada é gravado.
+      x-status: implementado
       parameters: [{ name: path, in: query, required: true, description: Pasta de destino, schema: { type: string } }]
       requestBody:
         required: true
@@ -381,9 +434,11 @@ paths:
               properties: { files: { type: array, items: { type: string, contentMediaType: application/octet-stream } } }
       responses:
         "201": { description: Enviados, content: { application/json: { schema: { type: object, properties: { entries: { type: array, items: { $ref: "#/components/schemas/FileEntry" } } } } } } }
-        "400": { $ref: "#/components/responses/BadRequest" }
+        "400": { description: "`caminho_invalido`, `nome_invalido` (ex.: `..` ou barra no nome) ou `sem_arquivos`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "413": { description: "`envio_grande`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
   /servers/{serverId}/files/download:
     parameters:
       - { $ref: "#/components/parameters/ServerId" }
@@ -391,28 +446,36 @@ paths:
     get:
       tags: [Arquivos]
       summary: Baixa um arquivo
-      x-status: planejado
+      x-status: implementado
       responses:
         "200":
           description: "Arquivo, com `content-disposition: attachment`"
           content: { application/octet-stream: { schema: { type: string, contentMediaType: application/octet-stream } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
   /servers/{serverId}/allowlist:
     parameters: [{ $ref: "#/components/parameters/ServerId" }]
     get:
       tags: [Jogadores permitidos]
       summary: Lista de jogadores permitidos (E1-13)
-      x-status: planejado
+      description: |
+        Lê o `whitelist.json` e o `white-list` do `server.properties` do servidor.
+        Nas mudanças, com o servidor ligado, vale na hora por comando no console
+        (`whitelist reload`, `on` ou `off`); desligado, a API grava os arquivos.
+      x-status: implementado
       responses:
         "200": { description: Lista, content: { application/json: { schema: { $ref: "#/components/schemas/Allowlist" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`lista_invalida`: o whitelist.json tem erro; corrija pelo editor de arquivos", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
     patch:
       tags: [Jogadores permitidos]
       summary: Liga ou desliga a lista
       description: Desligar deixa qualquer conta original entrar; a tela deve pedir confirmação.
-      x-status: planejado
+      x-status: implementado
       requestBody:
         required: true
         content:
@@ -421,13 +484,19 @@ paths:
       responses:
         "200": { description: Lista atualizada, content: { application/json: { schema: { $ref: "#/components/schemas/Allowlist" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`lista_invalida`: o whitelist.json tem erro; corrija pelo editor de arquivos", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
   /servers/{serverId}/allowlist/players:
     parameters: [{ $ref: "#/components/parameters/ServerId" }]
     post:
       tags: [Jogadores permitidos]
       summary: Adiciona um jogador pelo nome da conta Minecraft
-      description: A API busca o UUID da conta original. Vale na hora se o servidor estiver ligado.
-      x-status: planejado
+      description: |
+        A API busca o UUID da conta original na Mojang (`MOJANG_API_URL`, padrão
+        `https://api.mojang.com`). Vale na hora se o servidor estiver ligado.
+        Adicionar quem já está na lista não duplica.
+      x-status: implementado
       requestBody:
         required: true
         content:
@@ -437,7 +506,9 @@ paths:
         "201": { description: Adicionado, content: { application/json: { schema: { $ref: "#/components/schemas/Player" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { description: "`jogador_nao_encontrado`: não existe conta original com esse nome", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "`jogador_nao_encontrado`: não existe conta original com esse nome; ou `nao_encontrado`: o servidor não existe", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`lista_invalida`: o whitelist.json tem erro; corrija pelo editor de arquivos", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "`maquina_indisponivel` ou `mojang_indisponivel`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /servers/{serverId}/allowlist/players/{playerUuid}:
     parameters:
       - { $ref: "#/components/parameters/ServerId" }
@@ -445,11 +516,13 @@ paths:
     delete:
       tags: [Jogadores permitidos]
       summary: Remove um jogador da lista
-      x-status: planejado
+      x-status: implementado
       responses:
         "204": { description: Removido }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`lista_invalida`: o whitelist.json tem erro; corrija pelo editor de arquivos", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
 components:
   securitySchemes:
     sessionCookie: { type: apiKey, in: cookie, name: jamalia_session }
@@ -514,8 +587,12 @@ components:
         port: { type: integer }
         joinAddress: { type: string, description: O que os amigos colam no jogo, examples: ["203.0.113.10:25565"] }
         state: { $ref: "#/components/schemas/ServerState" }
+        eulaAcceptedAt: { type: [string, "null"], format: date-time, description: "Quando o dono aceitou a EULA; `null` se ainda não aceitou" }
         createdAt: { type: string, format: date-time }
-    ServerState: { type: string, enum: [installing, install_failed, offline, starting, running, stopping] }
+    ServerState:
+      type: string
+      enum: [installing, install_failed, awaiting_eula, offline, starting, running, stopping]
+      description: "`awaiting_eula`: instalado e desligado, esperando o dono aceitar a EULA (E1-08)"
     FileEntry:
       type: object
       required: [name, path, type]
