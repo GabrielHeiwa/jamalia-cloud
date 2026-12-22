@@ -27,6 +27,7 @@ case "$1 ${2:-}" in
   "compose version") [[ -z "${FAKE_SEM_COMPOSE:-}" ]] || exit 1; echo "Docker Compose version v2.30.0" ;;
   "ps "* | "volume ls" | "network ls" | "image ls")
     if [[ "$*" == *working_dir* ]]; then printf "%s" "${FAKE_PASTA:-}"
+    elif [[ "$*" == *network=* ]]; then printf "%s" "${FAKE_ANTIGOS:-}"
     elif [[ " $* " == *" -q "* ]]; then printf "%s" "${FAKE_IDS:-}"; else printf "%s" "${FAKE_PORTS:-}"; fi ;;
 esac'
 falso docker "$DOCKER_FALSO"
@@ -190,6 +191,43 @@ roda FAKE_IDS="vol1" -- desinstalar --env "$ENV" --apagar-dados --confirmar test
 espera "com --apagar-dados remove o volume pelas duas labels" bash -c "grep -q 'docker volume ls -q --filter label=io.jamalia.managed=true --filter label=io.jamalia.instance=teste-x' '$LOG' && grep -q '^docker volume rm vol1' '$LOG'"
 espera "com --apagar-dados apaga a pasta do Wings e o .env" bash -c "test ! -e '$TMP/wings' && test ! -e '$ENV'"
 espera "a outra instalação ficou intacta" bash -c "test -f '$ENV2' && test -d '$TMP/wings2'"
+
+# Os testes abaixo partem de uma instalação teste-x no ar de novo.
+roda -- instalar "${OPCS[@]}"
+espera "instala de novo depois de desinstalar com --apagar-dados" test "$RC" -eq 0
+
+echo "Revisor: desinstalar com --pasta-wings de outra pasta"
+mkdir -p "$TMP/outra-pasta" && touch "$TMP/outra-pasta/arquivo-de-outro-uso"
+roda -- desinstalar --env "$ENV" --apagar-dados --pasta-wings "$TMP/outra-pasta" --confirmar teste-x
+espera "desinstalar não apaga uma pasta que não é a desta instalação" test -e "$TMP/outra-pasta/arquivo-de-outro-uso"
+espera "desinstalar com --pasta-wings: recusa, explica e não remove nada" \
+  bash -c "test $RC -ne 0 && grep -q 'Tire o --pasta-wings' '$TMP/saida' && ! grep -q ' down' '$LOG' && test -f '$ENV' && test -d '$TMP/wings'"
+
+echo "Revisor: descer com JAMALIA_INSTANCE no terminal"
+falso docker 'printf "amb=%s %s\n" "${JAMALIA_INSTANCE:-}" "$*" >>"$FAKE_LOG"'"$DOCKER_FALSO"
+roda JAMALIA_INSTANCE=outra -- descer --env "$ENV"
+espera "descer com JAMALIA_INSTANCE=outra no terminal: o Compose não troca de instalação" \
+  bash -c "grep -E '^amb=.* compose .* down' '$LOG' >/dev/null && ! grep -E '^amb=outra compose ' '$LOG' | grep -qvE -- '(-p|--project-name) teste-x'"
+falso docker "$DOCKER_FALSO"
+
+echo "Pasta do Wings, jogos antigos e reinstalar"
+espera "instalar grava a marca da instalação na pasta do Wings" grep -qx teste-x "$TMP/wings/.jamalia-instalacao"
+roda -- instalar --env "$ENV2" --pasta-wings "$TMP/wings"
+espera "instalar recusa a pasta do Wings de outra instalação" bash -c "test $RC -ne 0 && grep -q \"é da instalação 'teste-x'\" '$TMP/saida'"
+sed -i "s|^JAMALIA_WINGS_DIR=.*|JAMALIA_WINGS_DIR=$TMP/outra-pasta|" "$ENV2"
+roda -- desinstalar --env "$ENV2" --apagar-dados --confirmar teste-y
+espera "desinstalar --apagar-dados não apaga a pasta do .env sem a marca da instalação" \
+  bash -c "test -e '$TMP/outra-pasta/arquivo-de-outro-uso' && grep -q 'Não apaguei $TMP/outra-pasta' '$TMP/saida'"
+espera "desinstalar avisa das imagens que ficam" tem "$TMP/saida" "ghcr.io/pelican-eggs/yolks"
+roda FAKE_ANTIGOS="velho1 " -- descer --env "$ENV"
+espera "descer para também os jogos antigos, achados pela rede de jogos" bash -c "grep -q 'docker ps -a --filter network=teste-x-wings --filter label=io.jamalia.managed=true --filter label=io.jamalia.server' '$LOG' && grep -q '^docker stop velho1' '$LOG'"
+espera "descer avisa dos jogos sem a label da instalação" tem "$TMP/saida" "sem a label da instalação"
+roda FAKE_ANTIGOS="novo1 teste-x" -- descer --env "$ENV"
+espera "jogo com a label da instalação não conta como antigo" nao_tem "$TMP/saida" "sem a label da instalação"
+touch "$TMP/wings/config.yml"
+roda -- instalar --env "$ENV"
+espera "reinstalar com o Wings já ligado sobe o Wings junto" tem "$LOG" "docker-compose.wings.yml up -d"
+espera "reinstalar com o Wings já ligado: a dica repete o --env" tem "$TMP/saida" "scripts/jamalia.sh subir --env $ENV"
 
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"

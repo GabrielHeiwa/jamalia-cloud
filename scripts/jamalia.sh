@@ -55,8 +55,9 @@ Opções
   --env ARQUIVO        .env desta instalação (padrão: .env na raiz do repositório)
   --prefixo NOME       prefixo da instalação (padrão: jamalia; só na primeira instalação)
   --porta-web N  --porta-api N  --porta-banco N  --porta-wings N  --porta-sftp N
-  --pasta-wings DIR    pasta dos dados do Wings (padrão: ~/<prefixo>-wings)
-  --apagar-dados       com desinstalar: apaga também o banco, a pasta do Wings e o .env
+  --pasta-wings DIR    pasta dos dados do Wings (padrão: ~/<prefixo>-wings; fica gravada no .env)
+  --apagar-dados       com desinstalar: apaga também o banco, a pasta do Wings gravada no .env
+                       (só se tiver a marca desta instalação) e o .env
   --confirmar NOME     confirma a desinstalação sem perguntar (NOME = prefixo)
 EOF
 }
@@ -125,7 +126,31 @@ ids_do_jamalia() {
 # Containers de jogo: os do Wings levam também a label io.jamalia.server.
 ids_de_jogos() { ids_do_jamalia ps -a --filter label=io.jamalia.server; }
 
+# Jogos criados antes da label io.jamalia.instance: ficam na rede de jogos desta instalação
+# (<prefixo>-wings), com io.jamalia.managed=true e io.jamalia.server, mas sem a label da instalação.
+# Ganham a label na próxima vez que forem ligados pelo painel (o Wings recria o container).
+ids_de_jogos_antigos() {
+  docker ps -a --filter "network=$(instancia)-wings" --filter label=io.jamalia.managed=true \
+    --filter label=io.jamalia.server --format '{{.ID}} {{.Label "io.jamalia.instance"}}' 2>/dev/null |
+    awk 'NF == 1 { print $1 }'
+}
+
+# Jogos desta instalação: os com as duas labels e os antigos da rede de jogos. Avisa dos antigos.
+todos_os_jogos() {
+  local antigos=()
+  mapfile -t antigos < <(ids_de_jogos_antigos)
+  if ((${#antigos[@]})); then
+    msg "Aviso: ${#antigos[@]} servidor(es) de jogo sem a label da instalação (criados antes dela) achados" >&2
+    msg "pela rede $(instancia)-wings. Ligue cada um uma vez pelo painel para ele ganhar a label." >&2
+  fi
+  printf '%s\n' "$(ids_de_jogos)" "${antigos[@]}" | awk 'NF && !visto[$1]++ { print $1 }'
+}
+
 wings_instalado() { [[ -f "$(pasta_wings)/config.yml" ]]; }
+
+# Marca gravada pelo instalar na pasta do Wings: o desinstalar --apagar-dados só apaga a pasta
+# que tem a marca com o prefixo desta instalação.
+MARCA=.jamalia-instalacao
 
 # A instalação com este prefixo é esta mesma? Só quando o .env já tem a senha do banco (o
 # .env.example copiado à mão vem sem ela) e os containers com as duas labels foram subidos
@@ -304,20 +329,33 @@ esperar_api() {
 
 instalar() {
   validar
+  local dir marca
+  dir="$(pasta_wings)"
+  marca="$(cat "$dir/$MARCA" 2>/dev/null || true)"
+  [[ -z "$marca" || "$marca" == "$(instancia)" ]] ||
+    erro "A pasta do Wings $dir é da instalação '$marca'. Use outra com --pasta-wings DIR. Nada foi alterado."
   verificar
   gerar_env
-  local dir
-  dir="$(pasta_wings)"
   [[ -d "$dir" ]] || (umask 077 && mkdir -p "$dir")
+  [[ -n "$marca" ]] || instancia >"$dir/$MARCA"
   msg "Subindo banco, API e painel (a primeira vez demora alguns minutos)..."
   compose up -d --build
   esperar_api
+  # Reinstalar depois de um desinstalar sem --apagar-dados: o Wings já tem o config.yml e volta junto.
+  if wings_instalado; then
+    msg "Religando o Wings desta máquina (o config.yml dele continua em $dir)..."
+    compose_wings up -d
+  fi
   msg ""
   msg "Jamalia Cloud instalado (prefixo $(instancia))."
   msg "  Painel: http://localhost:$(cfg JAMALIA_WEB_PORT)"
   msg "  Crie a conta do dono no painel, uma única vez. O código de instalação está no .env:"
   msg "    grep ^JAMALIA_SETUP_TOKEN= $ENV_FILE | cut -d= -f2"
-  msg "  Depois, ligue esta máquina seguindo \"Ligar uma máquina\" no README."
+  if wings_instalado; then
+    msg "  O Wings desta máquina voltou junto. Para subir e descer tudo depois: scripts/jamalia.sh subir --env $ENV_FILE"
+  else
+    msg "  Depois, ligue esta máquina seguindo \"Ligar uma máquina\" no README."
+  fi
   msg "  O script não abre portas no roteador nem no firewall: isso fica com você."
 }
 
@@ -336,7 +374,7 @@ descer() {
   if wings_instalado; then compose_wings down; fi
   # Para os jogos depois do Wings: ele guarda que estavam ligados e os liga de novo no subir.
   local ids
-  ids="$(ids_de_jogos)"
+  ids="$(todos_os_jogos)"
   if [[ -n "$ids" ]]; then
     # shellcheck disable=SC2086
     docker stop $ids >/dev/null
@@ -349,11 +387,16 @@ estado() {
   exige_env
   compose ps
   if wings_instalado; then compose_wings ps; fi
-  local f=()
-  mapfile -t f < <(filtro)
+  local ids=() id f=()
+  mapfile -t ids < <(todos_os_jogos)
   msg ""
   msg "Servidores de jogo:"
-  docker ps -a "${f[@]}" --filter label=io.jamalia.server --format '  {{.Names}}  {{.Status}}  {{.Ports}}'
+  if ((${#ids[@]})); then
+    for id in "${ids[@]}"; do f+=(--filter "id=$id"); done
+    docker ps -a "${f[@]}" --format '  {{.Names}}  {{.Status}}  {{.Ports}}'
+  else
+    msg "  nenhum"
+  fi
   if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$(cfg JAMALIA_API_PORT)/api/v1/health" 2>/dev/null; then
     msg "API: respondendo. Painel: http://localhost:$(cfg JAMALIA_WEB_PORT)"
   else
@@ -386,20 +429,24 @@ remover_ids() {
   shift
   ids="$(ids_do_jamalia "$@")"
   [[ -n "$ids" ]] || return 0
+  # Não para no meio: o que não sair agora aparece na mensagem e o resto da remoção segue.
   # shellcheck disable=SC2086
-  docker "$tipo" rm $ids >/dev/null
+  docker "$tipo" rm $ids >/dev/null || msg "Não consegui remover: $tipo $(tr '\n' ' ' <<<"$ids")(veja com docker $tipo inspect)." >&2
 }
 
 desinstalar() {
   exige_env
   validar
+  # Só a pasta gravada no .env desta instalação: --pasta-wings não vale aqui.
+  [[ -z "${OPC[JAMALIA_WINGS_DIR]:-}" ]] ||
+    erro "O desinstalar usa só a pasta do Wings gravada em $ENV_FILE. Tire o --pasta-wings. Nada foi removido."
   confirmar
   local inst dir
   inst="$(instancia)"
   dir="$(pasta_wings)"
   if wings_instalado; then compose_wings down --remove-orphans; fi
   local jogos
-  jogos="$(ids_de_jogos)"
+  jogos="$(todos_os_jogos)"
   # shellcheck disable=SC2086
   [[ -z "$jogos" ]] || docker rm -f $jogos >/dev/null
   compose down --remove-orphans
@@ -408,21 +455,26 @@ desinstalar() {
   if ((APAGAR_DADOS)); then
     remover_ids volume volume ls
     if [[ -d "$dir" ]]; then
-      [[ "$dir" != "$HOME" && "$dir" != / ]] || erro "Pasta do Wings perigosa para apagar: $dir"
-      if ! rm -rf -- "$dir" 2>/dev/null; then
+      if [[ "$(cat "$dir/$MARCA" 2>/dev/null || true)" != "$inst" ]]; then
+        msg "Não apaguei $dir: a pasta não tem a marca desta instalação ($MARCA com '$inst')."
+        msg "Confira o que tem nela e apague à mão se for mesmo do Jamalia."
+      elif ! rm -rf -- "$dir" 2>/dev/null; then
         msg "Alguns arquivos de $dir são de outro usuário (criados pelos containers de jogo)."
         msg "Para terminar, o dono da máquina roda: sudo rm -rf -- '$dir'"
       fi
     fi
     rm -f -- "$ENV_FILE"
-    msg "Instalação $inst removida, com banco, pasta do Wings e .env."
+    msg "Instalação $inst removida, com o banco e o .env$([[ -d "$dir" ]] || printf ' e a pasta do Wings')."
   else
     msg "Instalação $inst removida. Ficaram guardados:"
     msg "  - o banco, no volume $inst-postgres-data"
     msg "  - a pasta do Wings, com os mundos salvos: $dir"
     msg "  - as senhas e chaves: $ENV_FILE"
-    msg "Para apagar também os dados: scripts/jamalia.sh desinstalar --apagar-dados"
+    msg "Para apagar também os dados: scripts/jamalia.sh desinstalar --env $ENV_FILE --apagar-dados"
   fi
+  msg "Ficaram no Docker as imagens que outras instalações também usam (cerca de 1 GB): o Wings"
+  msg "(ghcr.io/pelican/wings), o Java dos jogos (ghcr.io/pelican-eggs/yolks) e o banco (postgres)."
+  msg "Para liberar o espaço, quando nenhuma outra instalação precisar delas: docker image ls e docker image rm."
 }
 
 # --- Linha de comando ---------------------------------------------------------------------
