@@ -79,6 +79,8 @@ export interface ResourcesApi {
   listServers(): Promise<Server[]>;
   getServer(id: string): Promise<Server>;
   createServer(body: NewServer): Promise<Server>;
+  /** Primeira porta que nenhum servidor do painel nem outro programa da máquina usa. */
+  suggestPort(machineId: string): Promise<number>;
   power(id: string, action: PowerAction): Promise<void>;
   /** E1-08: grava o aceite da EULA e liga o servidor. */
   acceptEula(id: string): Promise<Server>;

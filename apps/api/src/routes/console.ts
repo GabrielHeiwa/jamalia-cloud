@@ -24,6 +24,8 @@ const CLOSE_NO_SESSION = 4401;
 const CLOSE_NOT_FOUND = 4404;
 const CLOSE_MACHINE_DOWN = 4502;
 const SESSION_RECHECK_MS = 60_000;
+// UUID de verdade (8-4-4-4-12). Só "36 caracteres" deixava passar 36 traços, e o banco dava erro 500.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Aceita só o painel configurado ou o próprio endereço da API; bloqueia sites de fora (CSWSH). */
 export function allowedOrigin(config: Config, origin: string | undefined, host: string | undefined) {
@@ -68,8 +70,7 @@ export const consoleRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
         const token = request.cookies[SESSION_COOKIE];
         request.user = token ? await findSessionUser(db, token) : null;
         const { serverId } = request.params as { serverId: string };
-        if (request.user && /^[0-9a-f-]{36}$/i.test(serverId))
-          request.consoleTarget = await findTarget(serverId);
+        if (request.user && UUID.test(serverId)) request.consoleTarget = await findTarget(serverId);
       },
     },
     (socket, request) => {

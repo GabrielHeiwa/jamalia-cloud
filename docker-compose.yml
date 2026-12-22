@@ -49,9 +49,9 @@ services:
       LOG_LEVEL: ${JAMALIA_LOG_LEVEL:-info}
       # Prefixo desta instalação: vai na label io.jamalia.instance de cada container de jogo.
       INSTANCE: ${JAMALIA_INSTANCE:-jamalia}
-      # Limites de cada container de jogo: CPU em % de um núcleo e disco em MiB.
-      GAME_CPU_PERCENT: ${JAMALIA_GAME_CPU_PERCENT:-200}
-      GAME_DISK_MB: ${JAMALIA_GAME_DISK_MB:-20480}
+      # Limites de cada container de jogo: CPU em % de um núcleo e disco em MiB. 0 = sem limite (padrão).
+      GAME_CPU_PERCENT: ${JAMALIA_GAME_CPU_PERCENT:-0}
+      GAME_DISK_MB: ${JAMALIA_GAME_DISK_MB:-0}
       SECRET_KEY: ${JAMALIA_SECRET_KEY:-}
       # O que vai no config.yml das máquinas: como o Wings acha o painel e a rede dos jogos.
       WINGS_PANEL_URL: http://${JAMALIA_INSTANCE:-jamalia}-api:3000
@@ -59,9 +59,15 @@ services:
       WINGS_NETWORK: ${JAMALIA_INSTANCE:-jamalia}-wings
       # IP onde a porta do jogo abre na máquina (0.0.0.0 = aberta para a rede e a internet).
       GAME_BIND_IP: ${JAMALIA_GAME_BIND_IP:-0.0.0.0}
+      # Onde a API confere se a porta do jogo já está em uso nesta máquina, e de onde
+      # a sugestão de porta começa.
+      PORT_CHECK_HOST: ${JAMALIA_PORT_CHECK_HOST-host.docker.internal}
+      FIRST_GAME_PORT: ${JAMALIA_FIRST_GAME_PORT:-25565}
       # Endereços do painel no navegador; o console só aceita WebSocket aberto por eles.
       PANEL_ORIGINS: ${JAMALIA_PANEL_ORIGINS:-http://localhost:8120,http://127.0.0.1:8120}
     networks: [internal]
+    # host.docker.internal aponta para esta máquina: é por ele que a API vê as portas em uso.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     # O painel fica só nesta máquina (127.0.0.1); na internet só abre a porta do jogo.
     ports:
       - "127.0.0.1:${JAMALIA_API_PORT:-8130}:3000"
