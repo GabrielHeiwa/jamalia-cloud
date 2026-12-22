@@ -66,8 +66,6 @@ services:
       context: .
       dockerfile: apps/web/Dockerfile
       labels: *labels
-      args:
-        NEXT_PUBLIC_JAMALIA_SIMULADO: ${JAMALIA_WEB_SIMULADO:-true}
     image: ${JAMALIA_INSTANCE:-jamalia}-web:dev
     container_name: ${JAMALIA_INSTANCE:-jamalia}-web
     restart: unless-stopped

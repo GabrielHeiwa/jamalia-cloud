@@ -6,9 +6,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json apps/web/
 RUN pnpm install --frozen-lockfile --filter @jamalia/web
 COPY apps/web apps/web
-# "false" usa as rotas reais da API para máquinas e servidores; o padrão usa dados simulados.
-ARG NEXT_PUBLIC_JAMALIA_SIMULADO=true
-ENV NEXT_PUBLIC_JAMALIA_SIMULADO=$NEXT_PUBLIC_JAMALIA_SIMULADO NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter @jamalia/web build
 
 FROM node:26-alpine

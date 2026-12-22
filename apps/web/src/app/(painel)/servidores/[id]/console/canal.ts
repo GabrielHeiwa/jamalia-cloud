@@ -1,4 +1,4 @@
-import { api, type ServerState, SIMULADO } from "@/lib/api";
+import type { ServerState } from "@/lib/api";
 
 type Frame =
   | { type: "log"; line: string; at: string }
@@ -12,55 +12,7 @@ type Eventos = {
   entrar: () => void;
 };
 
-function simular(id: string, { receber, status }: Eventos) {
-  let ativo = true;
-  let ultimo: ServerState | undefined;
-  let tick = 0;
-  const log = (line: string) => receber({ type: "log", line, at: new Date().toISOString() });
-  async function atualizar() {
-    const server = await api.getServer(id).catch(() => null);
-    if (!ativo) return;
-    if (!server) {
-      status("Servidor indisponível.");
-      return;
-    }
-    if (!ultimo) status("");
-    receber({ type: "state", state: server.state });
-    if (ultimo !== server.state) {
-      ultimo = server.state;
-      if (ultimo === "running") {
-        log(`Paper ${server.minecraftVersion} iniciado na porta ${server.port}.`);
-        log("Mundo carregado. Pronto para receber jogadores.");
-      } else log("Aguardando o servidor ficar ligado.");
-    }
-    if (ultimo === "running") {
-      receber({
-        type: "stats",
-        memoryMb: Math.round(server.memoryMb * 0.6),
-        cpuPercent: 10 + (tick % 6),
-        players: 0,
-      });
-      if (++tick % 3 === 0) log("Progresso do mundo salvo.");
-    }
-  }
-  void atualizar();
-  const timer = setInterval(atualizar, 2000);
-  return {
-    enviar(command: string) {
-      if (ultimo !== "running") return false;
-      log(`> ${command}`);
-      log(command === "list" ? "Nenhum jogador conectado." : "Comando recebido na simulação.");
-      return true;
-    },
-    fechar() {
-      ativo = false;
-      clearInterval(timer);
-    },
-  };
-}
-
 export function conectar(id: string, eventos: Eventos) {
-  if (SIMULADO) return simular(id, eventos);
   let socket: WebSocket;
   let fechado = false;
   let espera = 1;
