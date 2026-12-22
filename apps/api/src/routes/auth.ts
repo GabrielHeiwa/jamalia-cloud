@@ -103,7 +103,7 @@ export const authRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> =
       config: { rateLimit },
       schema: {
         body: Type.Object({
-          username: Type.String({ maxLength: 64 }),
+          username: Type.String({ maxLength: 64, pattern: "^[^\\x00]*$" }),
           password: Type.String({ maxLength: 256 }),
         }),
         response: { 200: UserResponse, 401: ErrorBody },
