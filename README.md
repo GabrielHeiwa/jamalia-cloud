@@ -137,6 +137,7 @@ Mudou o `apps/api/src/db/schema.ts`? Gere a migração com `pnpm --filter @jamal
 ## Documentos
 
 - [Requisitos iniciais](docs/requisitos-iniciais.md)
+- [Contrato da API (OpenAPI)](docs/api/openapi.yaml)
 
 ## Como contribuir
 
