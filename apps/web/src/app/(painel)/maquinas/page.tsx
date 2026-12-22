@@ -1,15 +1,24 @@
 "use client";
 
+import { Plus } from "lucide-react";
+import Link from "next/link";
 import { ErroAoCarregar, LinhasCarregando } from "@/components/carregando";
 import { MachineStatus } from "@/components/status";
-import { api } from "@/lib/api";
+import { maquinas } from "@/lib/api";
 import { haQuanto, memoria } from "@/lib/formato";
 import { useResource } from "@/lib/use-resource";
 import styles from "../tela.module.css";
 
-// E1-06: lista as máquinas conectadas e se cada uma responde. Atualiza a cada 10 s.
+const cadastrar = (
+  <Link href="/maquinas/nova" className="btn btn-primary">
+    <Plus />
+    Cadastrar máquina
+  </Link>
+);
+
+// E1-06: lista as máquinas conectadas e se cada uma responde. Dados reais da API, atualizados a cada 10 s.
 export default function MaquinasPage() {
-  const { data: machines, error, loading, reload } = useResource(api.listMachines, 10_000);
+  const { data: machines, error, loading, reload } = useResource(maquinas.list, 10_000);
 
   return (
     <>
@@ -21,6 +30,7 @@ export default function MaquinasPage() {
             Computadores Linux com o Wings, ligados a este painel. Os servidores de jogo rodam neles.
           </p>
         </div>
+        {machines?.length ? cadastrar : null}
       </div>
 
       {error && <ErroAoCarregar error={error} onRetry={reload} />}
@@ -29,9 +39,10 @@ export default function MaquinasPage() {
         <div className={`panel ${styles.empty}`}>
           <h2>Nenhuma máquina conectada</h2>
           <p>
-            Instale o Wings numa máquina Linux com Docker usando o script de instalação. Assim que ela
-            responder, aparece aqui.
+            Cadastre a máquina, baixe o arquivo de configuração e suba o Wings nela. Assim que ele responder,
+            ela aparece aqui como respondendo.
           </p>
+          {cadastrar}
         </div>
       ) : (
         <div className={`panel ${styles.scroll}`}>
@@ -52,7 +63,7 @@ export default function MaquinasPage() {
                 <tr key={machine.id} data-testid="maquina">
                   <td>
                     <div className={styles.name}>
-                      <strong>{machine.name}</strong>
+                      <Link href={`/maquinas/${machine.id}`}>{machine.name}</Link>
                       <span className="mono">{machine.address}</span>
                     </div>
                   </td>
@@ -65,7 +76,7 @@ export default function MaquinasPage() {
                       : "—"}
                   </td>
                   <td data-label="Disco livre" className="num">
-                    {machine.diskFreeMb ? memoria(machine.diskFreeMb) : "—"}
+                    {machine.diskFreeMb != null ? memoria(machine.diskFreeMb) : "—"}
                   </td>
                   <td data-label="Servidores" className="num">
                     {machine.serverCount ?? "—"}

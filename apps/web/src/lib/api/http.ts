@@ -11,7 +11,10 @@ export class ApiError extends Error {
 
 const OFFLINE = "Não foi possível falar com o painel. Confira se a API está ligada e tente de novo.";
 
-export async function request<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function request<T>(
+  path: string,
+  init: { method?: string; body?: unknown; text?: boolean } = {},
+): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, {
@@ -24,6 +27,7 @@ export async function request<T>(path: string, init: { method?: string; body?: u
     throw new ApiError(0, "sem_conexao", OFFLINE);
   }
   if (response.status === 204) return undefined as T;
+  if (init.text && response.ok) return (await response.text()) as T;
   // 202 de ligar/desligar pode vir sem corpo.
   const data = await response.json().catch(() => null);
   if (!response.ok) {

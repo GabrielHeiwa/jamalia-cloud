@@ -80,11 +80,11 @@ export default function PainelLayout({ children }: { children: ReactNode }) {
       </nav>
 
       <main className={styles.content}>
-        {SIMULADO && (
+        {SIMULADO && !pathname.startsWith("/maquinas") && (
           <p className="notice notice-info" data-testid="aviso-simulado">
             <Info />
-            Máquinas e servidores são dados simulados neste navegador, até a API ter essas rotas. O login é
-            real.
+            Os servidores, e as máquinas de exemplo usadas para criá-los, são simulados neste navegador até a
+            API ter essas rotas. O login e a tela Máquinas são reais.
           </p>
         )}
         {children}
