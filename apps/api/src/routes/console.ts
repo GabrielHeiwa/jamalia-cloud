@@ -1,0 +1,80 @@
+import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
+import { Type } from "@sinclair/typebox";
+import { eq } from "drizzle-orm";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { findSessionUser, SESSION_COOKIE } from "../auth/sessions.js";
+import type { Config } from "../config.js";
+import type { Db } from "../db/client.js";
+import { machines, servers } from "../db/schema.js";
+import { publicState } from "./servers.js";
+
+type Target = { server: typeof servers.$inferSelect; machine: typeof machines.$inferSelect };
+
+declare module "fastify" {
+  interface FastifyRequest {
+    consoleTarget: Target | null;
+  }
+}
+
+// Códigos de fechamento do contrato (openapi.yaml, Console).
+const CLOSE_NO_SESSION = 4401;
+const CLOSE_NOT_FOUND = 4404;
+const CLOSE_MACHINE_DOWN = 4502;
+
+/** Aceita só o painel configurado ou o próprio endereço da API; bloqueia sites de fora (CSWSH). */
+export function allowedOrigin(config: Config, origin: string | undefined, host: string | undefined) {
+  if (!origin) return false;
+  if (config.panelOrigins.includes(origin)) return true;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+// E1-10: console ao vivo. Repassa o console do Wings para o navegador, com sessão e origem conferidas.
+export const consoleRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> = async (
+  app,
+  { db, config },
+) => {
+  app.decorateRequest("user", null);
+  app.decorateRequest("consoleTarget", null);
+
+  async function findTarget(id: string) {
+    const [found] = await db
+      .select({ server: servers, machine: machines })
+      .from(servers)
+      .innerJoin(machines, eq(servers.machineId, machines.id))
+      .where(eq(servers.id, id))
+      .limit(1);
+    return found ?? null;
+  }
+
+  app.get(
+    "/servers/:serverId/console",
+    {
+      websocket: true,
+      schema: { params: Type.Object({ serverId: Type.String() }) },
+      // Antes do upgrade: origem errada nem abre a conexão. Sessão e servidor são conferidos aqui
+      // e, se faltarem, a conexão fecha com 4401 ou 4404 antes de qualquer dado.
+      preValidation: async (request: FastifyRequest, reply: FastifyReply) => {
+        if (!allowedOrigin(config, request.headers.origin, request.headers.host)) {
+          return reply.code(403).send({ error: "origem_invalida", message: "Abra o console pelo painel." });
+        }
+        const token = request.cookies[SESSION_COOKIE];
+        request.user = token ? await findSessionUser(db, token) : null;
+        const { serverId } = request.params as { serverId: string };
+        if (request.user && /^[0-9a-f-]{36}$/i.test(serverId))
+          request.consoleTarget = await findTarget(serverId);
+      },
+    },
+    (socket, request) => {
+      if (!request.user) return socket.close(CLOSE_NO_SESSION, "Entre no painel");
+      const target = request.consoleTarget;
+      if (!target) return socket.close(CLOSE_NOT_FOUND, "Servidor não encontrado");
+      socket.send(JSON.stringify({ type: "state", state: publicState(target.server) }));
+      // O repasse do console do Wings chega na próxima parte.
+      socket.close(CLOSE_MACHINE_DOWN, "Console do Wings indisponível");
+    },
+  );
+};

@@ -64,7 +64,10 @@ const Errors = {
  * Estado que o painel mostra. Sem o aceite da EULA o servidor não liga, então "desligado"
  * vira "awaiting_eula" para a tela pedir o aceite ao dono (E1-08).
  */
-function publicState(row: ServerRow, live?: LiveState): (typeof serverStates)[number] | "awaiting_eula" {
+export function publicState(
+  row: ServerRow,
+  live?: LiveState,
+): (typeof serverStates)[number] | "awaiting_eula" {
   if (row.state === "installing" || row.state === "install_failed") return row.state;
   const state = live ?? row.state;
   return !row.eulaAcceptedAt && state === "offline" ? "awaiting_eula" : state;
