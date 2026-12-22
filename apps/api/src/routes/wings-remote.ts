@@ -1,11 +1,12 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
-import { eq } from "drizzle-orm";
+import { and, asc, count, eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { machines } from "../db/schema.js";
+import { machines, servers } from "../db/schema.js";
 import { decryptSecret } from "../machines/secret-box.js";
+import { INSTALL_IMAGE, INSTALL_SCRIPT, wingsServerConfig } from "../servers/wings.js";
 import { sameSecret } from "./auth.js";
 
 // Rotas que o Wings chama no painel (/api/remote/...). O Wings se identifica com
@@ -25,6 +26,13 @@ function wingsError(reply: FastifyReply, status: number, code: string, detail: s
 
 // Limite por IP contra quem tenta adivinhar tokens; o Wings faz poucas chamadas por minuto.
 const rateLimit = { max: 120, timeWindow: "1 minute" };
+const ServerParams = Type.Object({ serverId: Type.String({ format: "uuid" }) });
+const LiveState = Type.Union([
+  Type.Literal("offline"),
+  Type.Literal("starting"),
+  Type.Literal("running"),
+  Type.Literal("stopping"),
+]);
 
 export const wingsRemoteRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> = async (
   app,
@@ -49,7 +57,21 @@ export const wingsRemoteRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Conf
     request.machine = row;
   });
 
-  // O Wings pede a lista de servidores desta máquina ao ligar, em páginas.
+  const machineId = (request: FastifyRequest) => request.machine?.id ?? "";
+
+  /** Só devolve servidores da máquina que está chamando. */
+  async function machineServer(request: FastifyRequest, serverId: string) {
+    const [row] = await db
+      .select()
+      .from(servers)
+      .where(and(eq(servers.id, serverId), eq(servers.machineId, machineId(request))))
+      .limit(1);
+    return row;
+  }
+  const notFound = (reply: FastifyReply) =>
+    wingsError(reply, 404, "nao_encontrado", "Servidor não encontrado.");
+
+  // O Wings pede a lista de servidores desta máquina ao ligar, em páginas (começa pela 0, que vale 1).
   app.get(
     "/servers",
     {
@@ -62,16 +84,99 @@ export const wingsRemoteRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Conf
       },
     },
     async (request) => {
-      // Ainda não há servidores de jogo (chegam no próximo PR): lista vazia, numa página só.
-      const { page, per_page } = request.query;
+      const { per_page } = request.query;
+      const page = Math.max(request.query.page, 1);
+      const mine = eq(servers.machineId, machineId(request));
+      const [counted] = await db.select({ total: count() }).from(servers).where(mine);
+      const total = counted?.total ?? 0;
+      const rows = await db
+        .select()
+        .from(servers)
+        .where(mine)
+        .orderBy(asc(servers.createdAt), asc(servers.id))
+        .limit(per_page)
+        .offset((page - 1) * per_page);
+      const from = rows.length ? (page - 1) * per_page + 1 : 0;
       return {
-        data: [],
-        meta: { current_page: Math.max(page, 1), from: 0, last_page: 1, per_page, to: 0, total: 0 },
+        data: rows.map((row) => ({ uuid: row.id, ...wingsServerConfig(row, config) })),
+        meta: {
+          current_page: page,
+          from,
+          last_page: Math.max(1, Math.ceil(total / per_page)),
+          per_page,
+          to: rows.length ? from + rows.length - 1 : 0,
+          total,
+        },
       };
     },
   );
 
-  // O Wings avisa, depois de ligar, que servidores que estavam instalando ou restaurando
-  // backup podem voltar ao normal. Sem servidores, não há nada a mudar.
-  app.post("/servers/reset", { config: { rateLimit } }, async (_request, reply) => reply.code(204).send());
+  app.get(
+    "/servers/:serverId",
+    { config: { rateLimit }, schema: { params: ServerParams } },
+    async (request, reply) => {
+      const row = await machineServer(request, request.params.serverId);
+      return row ? wingsServerConfig(row, config) : notFound(reply);
+    },
+  );
+
+  // Script da instalação: baixa o Paper conferindo o SHA-256 e prepara a pasta do servidor.
+  app.get(
+    "/servers/:serverId/install",
+    { config: { rateLimit }, schema: { params: ServerParams } },
+    async (request, reply) => {
+      const row = await machineServer(request, request.params.serverId);
+      if (!row) return notFound(reply);
+      return { container_image: INSTALL_IMAGE, entrypoint: "ash", script: INSTALL_SCRIPT };
+    },
+  );
+
+  app.post(
+    "/servers/:serverId/install",
+    {
+      config: { rateLimit },
+      schema: {
+        params: ServerParams,
+        body: Type.Object({ successful: Type.Boolean(), reinstall: Type.Optional(Type.Boolean()) }),
+      },
+    },
+    async (request, reply) => {
+      const row = await machineServer(request, request.params.serverId);
+      if (!row) return notFound(reply);
+      const state = request.body.successful ? "offline" : "install_failed";
+      await db.update(servers).set({ state }).where(eq(servers.id, row.id));
+      return reply.code(204).send();
+    },
+  );
+
+  // O Wings avisa cada mudança de estado do container (ligando, ligado, desligando, desligado).
+  app.post(
+    "/servers/:serverId/container/status",
+    {
+      config: { rateLimit },
+      schema: {
+        params: ServerParams,
+        body: Type.Object({
+          data: Type.Object({ previous_state: Type.Optional(Type.String()), new_state: LiveState }),
+        }),
+      },
+    },
+    async (request, reply) => {
+      const row = await machineServer(request, request.params.serverId);
+      if (!row) return notFound(reply);
+      if (row.state !== "installing" && row.state !== "install_failed") {
+        await db.update(servers).set({ state: request.body.data.new_state }).where(eq(servers.id, row.id));
+      }
+      return reply.code(204).send();
+    },
+  );
+
+  // O Wings avisa, depois de ligar, que instalações interrompidas não vão terminar.
+  app.post("/servers/reset", { config: { rateLimit } }, async (request, reply) => {
+    await db
+      .update(servers)
+      .set({ state: "install_failed" })
+      .where(and(eq(servers.machineId, machineId(request)), eq(servers.state, "installing")));
+    return reply.code(204).send();
+  });
 };
