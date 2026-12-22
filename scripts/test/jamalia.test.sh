@@ -390,6 +390,7 @@ roda -- desinstalar --env "$ENVH" --apagar-dados --confirmar teste-h
 espera "desinstalar --apagar-dados apaga a pasta da CA, que tem a marca" bash -c "test $RC -eq 0 && test ! -e '$TLS'"
 
 echo "Regras gerais"
+espera "o script é executável: scripts/jamalia.sh roda direto, como no README" test -x "$SCRIPT"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"
 espera "em nenhum teste rodou sudo, prune ou docker system" test ! -e "$TMP/proibido"
 
