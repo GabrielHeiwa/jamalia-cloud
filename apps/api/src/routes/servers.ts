@@ -1,10 +1,97 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
-import { Type } from "@sinclair/typebox";
+import { type TSchema, Type } from "@sinclair/typebox";
+import { and, desc, eq, or, sum } from "drizzle-orm";
+import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { listVersions, PaperUnavailable } from "../servers/paper.js";
+import { machines, type serverStates, servers } from "../db/schema.js";
+import { JAVA_IMAGES, latestBuild, listVersions, PaperUnavailable } from "../servers/paper.js";
+import { WingsRejected, WingsUnavailable, wingsFetch } from "../servers/wings.js";
 import { requireUser } from "./auth.js";
 import { apiError, ErrorBody } from "./errors.js";
+
+type ServerRow = typeof servers.$inferSelect;
+type MachineRow = typeof machines.$inferSelect;
+/** Estados que o Wings informa para um servidor já instalado. */
+type LiveState = "offline" | "starting" | "running" | "stopping";
+
+const Nullable = <T extends TSchema>(schema: T) => Type.Union([schema, Type.Null()]);
+const ServerState = Type.Union([
+  Type.Literal("installing"),
+  Type.Literal("install_failed"),
+  Type.Literal("awaiting_eula"),
+  Type.Literal("offline"),
+  Type.Literal("starting"),
+  Type.Literal("running"),
+  Type.Literal("stopping"),
+]);
+const Server = Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+  machineId: Type.String(),
+  game: Type.Literal("minecraft-java"),
+  flavor: Type.Literal("paper"),
+  minecraftVersion: Type.String(),
+  memoryMb: Type.Integer(),
+  port: Type.Integer(),
+  joinAddress: Type.String(),
+  state: ServerState,
+  eulaAcceptedAt: Nullable(Type.String()),
+  createdAt: Type.String(),
+});
+const NewServer = Type.Object(
+  {
+    machineId: Type.String({ format: "uuid" }),
+    name: Type.String({ minLength: 1, maxLength: 64, pattern: "^[^\\x00-\\x1f]+$" }),
+    minecraftVersion: Type.String({ minLength: 1, maxLength: 16 }),
+    memoryMb: Type.Integer({ minimum: 1024, maximum: 65536 }),
+    port: Type.Integer({ minimum: 1024, maximum: 65535 }),
+    eulaAccepted: Type.Boolean(),
+  },
+  { additionalProperties: false },
+);
+const Params = Type.Object({ serverId: Type.String({ format: "uuid" }) });
+const Errors = {
+  401: ErrorBody,
+  404: ErrorBody,
+  409: ErrorBody,
+  422: ErrorBody,
+  502: ErrorBody,
+  503: ErrorBody,
+};
+
+/**
+ * Estado que o painel mostra. Sem o aceite da EULA o servidor não liga, então "desligado"
+ * vira "awaiting_eula" para a tela pedir o aceite ao dono (E1-08).
+ */
+function publicState(row: ServerRow, live?: LiveState): (typeof serverStates)[number] | "awaiting_eula" {
+  if (row.state === "installing" || row.state === "install_failed") return row.state;
+  const state = live ?? row.state;
+  return !row.eulaAcceptedAt && state === "offline" ? "awaiting_eula" : state;
+}
+
+function toServer(row: ServerRow, machine: Pick<MachineRow, "address">, live?: LiveState) {
+  return {
+    id: row.id,
+    name: row.name,
+    machineId: row.machineId,
+    game: "minecraft-java" as const,
+    flavor: "paper" as const,
+    minecraftVersion: row.minecraftVersion,
+    memoryMb: row.memoryMb,
+    port: row.port,
+    joinAddress: `${machine.address}:${row.port}`,
+    state: publicState(row, live),
+    eulaAcceptedAt: row.eulaAcceptedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+const machineDown = (reply: FastifyReply) =>
+  apiError(reply, 502, "maquina_indisponivel", "A máquina não respondeu. Confira se o Wings está ligado.");
+
+const isLiveState = (value: unknown): value is LiveState =>
+  value === "offline" || value === "starting" || value === "running" || value === "stopping";
 
 export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> = async (
   app,
@@ -12,6 +99,16 @@ export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }>
 ) => {
   app.decorateRequest("user", null);
   app.addHook("preHandler", requireUser(db));
+
+  async function findServer(id: string) {
+    const [found] = await db
+      .select({ server: servers, machine: machines })
+      .from(servers)
+      .innerJoin(machines, eq(servers.machineId, machines.id))
+      .where(eq(servers.id, id))
+      .limit(1);
+    return found;
+  }
 
   app.get(
     "/catalog/minecraft-versions",
@@ -33,6 +130,173 @@ export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }>
         if (!(error instanceof PaperUnavailable)) throw error;
         return apiError(reply, 502, "paper_indisponivel", "A lista de versões do Paper não respondeu.");
       }
+    },
+  );
+
+  app.get(
+    "/servers",
+    { schema: { response: { 200: Type.Object({ servers: Type.Array(Server) }), 401: ErrorBody } } },
+    async () => {
+      const rows = await db
+        .select({ server: servers, machine: machines })
+        .from(servers)
+        .innerJoin(machines, eq(servers.machineId, machines.id))
+        .orderBy(desc(servers.createdAt));
+      return { servers: rows.map(({ server, machine }) => toServer(server, machine)) };
+    },
+  );
+
+  app.post(
+    "/servers",
+    { schema: { body: NewServer, response: { 202: Server, ...Errors } } },
+    async (request, reply) => {
+      const { machineId, name, minecraftVersion, memoryMb, port, eulaAccepted } = request.body;
+      const key = config.secretKey;
+      if (!key) {
+        return apiError(
+          reply,
+          503,
+          "chave_nao_configurada",
+          "Defina JAMALIA_SECRET_KEY no .env e reinicie a API.",
+        );
+      }
+      if (!name.trim()) return apiError(reply, 400, "dados_invalidos", "Dê um nome ao servidor.");
+      const [machine] = await db.select().from(machines).where(eq(machines.id, machineId)).limit(1);
+      if (!machine) return apiError(reply, 404, "nao_encontrado", "Máquina não encontrada.");
+
+      const [taken] = await db
+        .select({ name: servers.name })
+        .from(servers)
+        .where(or(eq(servers.name, name), and(eq(servers.machineId, machineId), eq(servers.port, port))))
+        .limit(1);
+      if (taken?.name === name)
+        return apiError(reply, 409, "nome_em_uso", "Já existe um servidor com esse nome.");
+      if (taken || port === machine.wingsPort || port === machine.sftpPort) {
+        return apiError(reply, 409, "porta_em_uso", "Essa porta já está em uso nessa máquina.");
+      }
+      const [reserved] = await db
+        .select({ total: sum(servers.memoryMb).mapWith(Number) })
+        .from(servers)
+        .where(eq(servers.machineId, machineId));
+      if (machine.memoryTotalMb !== null && (reserved?.total ?? 0) + memoryMb > machine.memoryTotalMb) {
+        return apiError(
+          reply,
+          409,
+          "memoria_insuficiente",
+          "A máquina não tem memória livre para esse servidor.",
+        );
+      }
+
+      let build: Awaited<ReturnType<typeof latestBuild>>;
+      let image: string | undefined;
+      try {
+        const version = (await listVersions(config.paperApiUrl)).find((v) => v.version === minecraftVersion);
+        image = version && JAVA_IMAGES[version.javaVersion];
+        build = image ? await latestBuild(config.paperApiUrl, minecraftVersion) : null;
+      } catch (error) {
+        if (!(error instanceof PaperUnavailable)) throw error;
+        return apiError(reply, 502, "paper_indisponivel", "A API do Paper não respondeu. Tente de novo.");
+      }
+      if (!build || !image) {
+        return apiError(reply, 400, "versao_indisponivel", "Essa versão do Minecraft não está disponível.");
+      }
+
+      const acceptedAt = eulaAccepted ? new Date() : null;
+      const [row] = await db
+        .insert(servers)
+        .values({
+          machineId,
+          name,
+          minecraftVersion,
+          paperBuild: build.build,
+          jarUrl: build.url,
+          jarSha256: build.sha256,
+          image,
+          memoryMb,
+          port,
+          eulaAcceptedAt: acceptedAt,
+          eulaAcceptedBy: acceptedAt ? (request.user?.id ?? null) : null,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!row)
+        return apiError(reply, 409, "porta_em_uso", "Nome ou porta acabaram de ser usados. Tente de novo.");
+
+      // O Wings busca a configuração em /api/remote/servers/{uuid}, instala e, com a EULA aceita, liga.
+      try {
+        await wingsFetch(machine, key, "/api/servers", {
+          method: "POST",
+          json: { uuid: row.id, start_on_completion: eulaAccepted },
+        });
+      } catch (error) {
+        await db.delete(servers).where(eq(servers.id, row.id));
+        if (error instanceof WingsUnavailable || error instanceof WingsRejected) {
+          request.log.warn({ err: error }, "o Wings não criou o servidor");
+          return machineDown(reply);
+        }
+        throw error;
+      }
+      return reply.code(202).send(toServer(row, machine));
+    },
+  );
+
+  app.get(
+    "/servers/:serverId",
+    { schema: { params: Params, response: { 200: Server, 401: ErrorBody, 404: ErrorBody } } },
+    async (request, reply) => {
+      const found = await findServer(request.params.serverId);
+      if (!found) return apiError(reply, 404, "nao_encontrado", "Servidor não encontrado.");
+      const { server, machine } = found;
+      let live: LiveState | undefined;
+      if (config.secretKey && server.state !== "installing" && server.state !== "install_failed") {
+        try {
+          const response = await wingsFetch(machine, config.secretKey, `/api/servers/${server.id}`, {
+            timeoutMs: 3_000,
+          });
+          const state = ((await response.json()) as { state?: unknown }).state;
+          if (isLiveState(state)) live = state;
+        } catch (error) {
+          // Sem resposta do Wings, mostra o último estado que ele avisou.
+          request.log.debug({ err: error }, "estado ao vivo indisponível");
+        }
+      }
+      if (live && live !== server.state) {
+        await db.update(servers).set({ state: live }).where(eq(servers.id, server.id));
+      }
+      return toServer(server, machine, live);
+    },
+  );
+
+  // G-06: sem volta. O dono digita o nome do servidor e a API confere de novo.
+  app.delete(
+    "/servers/:serverId",
+    {
+      schema: {
+        params: Params,
+        querystring: Type.Object({ confirm: Type.String({ maxLength: 64 }) }),
+        response: { 204: Type.Null(), ...Errors },
+      },
+    },
+    async (request, reply) => {
+      const key = config.secretKey;
+      const found = await findServer(request.params.serverId);
+      if (!found) return apiError(reply, 404, "nao_encontrado", "Servidor não encontrado.");
+      const { server, machine } = found;
+      if (request.query.confirm !== server.name) {
+        return apiError(reply, 422, "confirmacao_invalida", "Digite o nome exato do servidor para apagar.");
+      }
+      if (!key) return machineDown(reply);
+      try {
+        await wingsFetch(machine, key, `/api/servers/${server.id}`, { method: "DELETE", timeoutMs: 60_000 });
+      } catch (error) {
+        // 404: o Wings já não tem esse servidor; basta apagar do painel.
+        if (!(error instanceof WingsRejected && error.status === 404)) {
+          if (error instanceof WingsUnavailable || error instanceof WingsRejected) return machineDown(reply);
+          throw error;
+        }
+      }
+      await db.delete(servers).where(eq(servers.id, server.id));
+      return reply.code(204).send(null);
     },
   );
 };

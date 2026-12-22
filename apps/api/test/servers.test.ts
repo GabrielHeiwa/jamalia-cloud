@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { eq, sql } from "drizzle-orm";
@@ -22,6 +22,11 @@ let config: Config;
 let app: FastifyInstance;
 let cookies: Record<string, string>;
 let paper: Server;
+let wings: Server;
+let wingsToken = "";
+let wingsCalls: { method: string; url: string; body: string }[] = [];
+// Resposta do Wings de mentira para cada pedido; padrão: aceita tudo.
+let wingsReply: (method: string, url: string) => { status: number; body?: object } = () => ({ status: 202 });
 
 async function listen(server: Server) {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -53,7 +58,26 @@ beforeAll(async () => {
       .writeHead(body ? 200 : 404, { "content-type": "application/json" })
       .end(JSON.stringify(body ?? {}));
   });
+  // Wings de mentira: confere o token da máquina e anota cada pedido.
+  wings = createServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk) => {
+      body += chunk;
+    });
+    request.on("end", () => {
+      if (request.headers.authorization !== `Bearer ${wingsToken}`) {
+        response.writeHead(403).end();
+        return;
+      }
+      wingsCalls.push({ method: request.method ?? "", url: request.url ?? "", body });
+      const reply = wingsReply(request.method ?? "", request.url ?? "");
+      response
+        .writeHead(reply.status, { "content-type": "application/json" })
+        .end(JSON.stringify(reply.body ?? {}));
+    });
+  });
   const paperPort = await listen(paper);
+  await listen(wings);
   config = loadConfig({
     DATABASE_URL: databaseUrl,
     SETUP_TOKEN: setupToken,
@@ -67,6 +91,8 @@ let machineId = "";
 
 beforeEach(async () => {
   await db.execute(sql`truncate table ${users}, ${machines} cascade`);
+  wingsCalls = [];
+  wingsReply = () => ({ status: 202 });
   app = await buildApp({ config, db });
   const setup = await app.inject({
     method: "POST",
@@ -83,13 +109,14 @@ beforeEach(async () => {
       name: "Máquina principal",
       address: "203.0.113.10",
       wingsHost: "127.0.0.1",
-      wingsPort: 8140,
+      wingsPort: (wings.address() as AddressInfo).port,
       sftpPort: 2022,
       dataDir: "/home/jamalia/wings",
     },
   });
   machineId = registered.json().machine.id;
   machineAuth = authFrom(registered.json().wingsConfig);
+  wingsToken = machineAuth.replace(/^Bearer [0-9a-f]{16}\./, "");
 });
 
 let machineAuth = "";
@@ -109,6 +136,7 @@ afterEach(async () => {
 
 afterAll(async () => {
   await new Promise((resolve) => paper.close(resolve));
+  await new Promise((resolve) => wings.close(resolve));
   await pool.end();
 });
 
@@ -156,6 +184,151 @@ describe("uso da máquina", () => {
     const list = (await app.inject({ url: "/api/v1/machines", cookies })).json();
     expect(list.machines[0]).toMatchObject({ memoryReservedMb: 3072, serverCount: 2 });
     await expect(insertServer({ name: "Outro" })).rejects.toThrow();
+  });
+});
+
+const newServer = (body: object = {}) =>
+  app.inject({
+    method: "POST",
+    url: "/api/v1/servers",
+    cookies,
+    payload: {
+      machineId,
+      name: "Sobrevivência",
+      minecraftVersion: "1.21.4",
+      memoryMb: 2048,
+      port: 25601,
+      eulaAccepted: true,
+      ...body,
+    },
+  });
+const getServer = async (id: string) => (await app.inject({ url: `/api/v1/servers/${id}`, cookies })).json();
+
+describe("criar servidor", () => {
+  it("cria no Wings com o build do Paper fixado e registra quem aceitou a EULA", async () => {
+    const response = await newServer();
+    expect(response.statusCode).toBe(202);
+    const server = response.json();
+    expect(server).toMatchObject({
+      name: "Sobrevivência",
+      machineId,
+      game: "minecraft-java",
+      flavor: "paper",
+      minecraftVersion: "1.21.4",
+      memoryMb: 2048,
+      port: 25601,
+      state: "installing",
+      joinAddress: "203.0.113.10:25601",
+    });
+    expect(server.eulaAcceptedAt).toEqual(expect.any(String));
+    // Com a EULA aceita, o Wings liga o servidor ao fim da instalação.
+    expect(wingsCalls).toEqual([
+      {
+        method: "POST",
+        url: "/api/servers",
+        body: JSON.stringify({ uuid: server.id, start_on_completion: true }),
+      },
+    ]);
+    const [row] = await db.select().from(servers).where(eq(servers.id, server.id));
+    expect(row).toMatchObject({ paperBuild: 232, jarUrl, jarSha256: sha });
+    expect(row?.image).toMatch(/^ghcr\.io\/pelican-eggs\/yolks:java_21@sha256:[0-9a-f]{64}$/);
+    expect(row?.eulaAcceptedBy).toEqual(expect.any(String));
+    expect((await remote("GET", `/servers/${server.id}`)).json().settings.environment.EULA_ACCEPTED_AT).toBe(
+      server.eulaAcceptedAt,
+    );
+
+    // Instalou e ligou: o estado acompanha os avisos do Wings e, quando ele responde, o estado ao vivo.
+    await remote("POST", `/servers/${server.id}/install`, { successful: true, reinstall: false });
+    await remote("POST", `/servers/${server.id}/container/status`, {
+      data: { previous_state: "starting", new_state: "running" },
+    });
+    wingsReply = () => ({ status: 500 });
+    expect((await getServer(server.id)).state).toBe("running");
+    wingsReply = () => ({ status: 200, body: { state: "stopping" } });
+    expect((await getServer(server.id)).state).toBe("stopping");
+    expect(await stateOf(server.id)).toBe("stopping");
+
+    const list = (await app.inject({ url: "/api/v1/servers", cookies })).json();
+    expect(list.servers.map((item: { id: string }) => item.id)).toEqual([server.id]);
+    const machine = (await app.inject({ url: `/api/v1/machines/${machineId}`, cookies })).json();
+    expect(machine).toMatchObject({ memoryReservedMb: 2048, serverCount: 1 });
+    expect((await app.inject({ url: "/api/v1/servers" })).statusCode).toBe(401);
+  });
+
+  it("sem o aceite, instala sem ligar e fica aguardando a EULA", async () => {
+    const server = (await newServer({ eulaAccepted: false })).json();
+    expect(server.eulaAcceptedAt).toBeNull();
+    expect(wingsCalls[0]?.body).toBe(JSON.stringify({ uuid: server.id, start_on_completion: false }));
+    await remote("POST", `/servers/${server.id}/install`, { successful: true });
+    wingsReply = () => ({ status: 200, body: { state: "offline" } });
+    expect((await getServer(server.id)).state).toBe("awaiting_eula");
+    const [row] = await db.select().from(servers).where(eq(servers.id, server.id));
+    expect(row?.eulaAcceptedBy).toBeNull();
+  });
+
+  it("recusa nome repetido, porta em uso, memória demais, versão desconhecida e não deixa sobra se o Wings falhar", async () => {
+    expect((await newServer()).statusCode).toBe(202);
+    expect((await newServer({ port: 25602 })).json().error).toBe("nome_em_uso");
+    expect((await newServer({ name: "Outro" })).json().error).toBe("porta_em_uso");
+    expect((await newServer({ name: "Outro", port: 2022 })).json().error).toBe("porta_em_uso");
+    await db.update(machines).set({ memoryTotalMb: 4096 }).where(eq(machines.id, machineId));
+    expect((await newServer({ name: "Outro", port: 25602, memoryMb: 3072 })).json().error).toBe(
+      "memoria_insuficiente",
+    );
+    expect((await newServer({ name: "Outro", port: 25602, minecraftVersion: "1.12.2" })).json().error).toBe(
+      "versao_indisponivel",
+    );
+    const unknownMachine = await newServer({ name: "Outro", port: 25602, machineId: randomUUID() });
+    expect(unknownMachine.statusCode).toBe(404);
+    expect((await newServer({ name: "Outro", port: 80 })).statusCode).toBe(400);
+
+    wingsReply = () => ({ status: 500 });
+    const down = await newServer({ name: "Outro", port: 25602 });
+    expect(down.statusCode).toBe(502);
+    expect(down.json().error).toBe("maquina_indisponivel");
+    expect(await db.select().from(servers).where(eq(servers.name, "Outro"))).toEqual([]);
+  });
+});
+
+describe("apagar servidor", () => {
+  it("só apaga com o nome exato; apaga no Wings e libera nome e porta", async () => {
+    const server = (await newServer()).json();
+    wingsCalls = [];
+    const url = `/api/v1/servers/${server.id}`;
+    const wrong = await app.inject({ method: "DELETE", url: `${url}?confirm=sobrevivencia`, cookies });
+    expect(wrong.statusCode).toBe(422);
+    expect(wrong.json().error).toBe("confirmacao_invalida");
+    expect((await app.inject({ method: "DELETE", url, cookies })).statusCode).toBe(400);
+    expect(wingsCalls).toEqual([]);
+
+    wingsReply = () => ({ status: 500 });
+    const confirm = encodeURIComponent("Sobrevivência");
+    expect(
+      (await app.inject({ method: "DELETE", url: `${url}?confirm=${confirm}`, cookies })).statusCode,
+    ).toBe(502);
+    expect(await db.select().from(servers).where(eq(servers.id, server.id))).toHaveLength(1);
+
+    wingsReply = () => ({ status: 204 });
+    expect(
+      (await app.inject({ method: "DELETE", url: `${url}?confirm=${confirm}`, cookies })).statusCode,
+    ).toBe(204);
+    expect(wingsCalls.at(-1)).toMatchObject({ method: "DELETE", url: `/api/servers/${server.id}` });
+    expect((await app.inject({ url, cookies })).statusCode).toBe(404);
+    wingsReply = () => ({ status: 202 });
+    expect((await newServer()).statusCode).toBe(202);
+  });
+
+  it("apaga do painel quando o Wings já não tem o servidor", async () => {
+    const server = (await newServer()).json();
+    wingsReply = () => ({ status: 404 });
+    const confirm = encodeURIComponent("Sobrevivência");
+    const response = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/servers/${server.id}?confirm=${confirm}`,
+      cookies,
+    });
+    expect(response.statusCode).toBe(204);
+    expect(await db.select().from(servers).where(eq(servers.id, server.id))).toEqual([]);
   });
 });
 
