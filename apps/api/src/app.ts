@@ -7,6 +7,7 @@ import type { Config } from "./config.js";
 import { type Db, isDbUnavailable } from "./db/client.js";
 import { authRoutes } from "./routes/auth.js";
 import { machineRoutes } from "./routes/machines.js";
+import { wingsRemoteRoutes } from "./routes/wings-remote.js";
 
 export async function buildApp({ config, db }: { config: Config; db: Db }) {
   const app = Fastify({
@@ -53,5 +54,6 @@ export async function buildApp({ config, db }: { config: Config; db: Db }) {
 
   await app.register(authRoutes, { prefix: "/api/v1/auth", db, config });
   await app.register(machineRoutes, { prefix: "/api/v1/machines", db, config });
+  await app.register(wingsRemoteRoutes, { prefix: "/api/remote", db, config });
   return app;
 }

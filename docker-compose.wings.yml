@@ -1,0 +1,50 @@
+# Jamalia Cloud: Wings do Pelican, que liga os servidores de jogo desta máquina.
+# Sobe separado do painel: docker compose -f docker-compose.wings.yml up -d
+# Antes: painel no ar (o Wings entra na rede interna dele) e config.yml baixado do painel
+# para a pasta JAMALIA_WINGS_DIR. Passo a passo no README.
+name: ${JAMALIA_INSTANCE:-jamalia}-wings
+
+x-labels: &labels
+  io.jamalia.managed: "true"
+  io.jamalia.instance: ${JAMALIA_INSTANCE:-jamalia}
+
+services:
+  wings:
+    # Versão fixa (G-09). Só atualize depois de ler os avisos de segurança do Wings.
+    image: ghcr.io/pelican/wings:v1.0.0@sha256:1e1fe92f8c2b2489b4eed0cb34f22cff7b16c4783bf50c367a28ab8d149aabd5
+    container_name: ${JAMALIA_INSTANCE:-jamalia}-wings
+    restart: unless-stopped
+    labels: *labels
+    # Roda com o seu usuário, não como root: o que o Wings cria fica no seu nome e sai sem sudo.
+    user: "${JAMALIA_UID:?defina JAMALIA_UID (id -u)}:${JAMALIA_GID:?defina JAMALIA_GID (id -g)}"
+    group_add: ["${JAMALIA_DOCKER_GID:?defina JAMALIA_DOCKER_GID (getent group docker)}"]
+    command: ["/usr/bin/wings", "--config", "${JAMALIA_WINGS_DIR}/config.yml"]
+    environment:
+      TZ: ${JAMALIA_TZ:-UTC}
+      WINGS_UID: ${JAMALIA_UID}
+      WINGS_GID: ${JAMALIA_GID}
+      WINGS_USERNAME: jamalia
+    volumes:
+      # ATENÇÃO: o socket do Docker dá ao Wings controle amplo desta máquina (veja o README).
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Mesmo caminho dentro e fora do container: o Docker monta essas pastas nos servidores
+      # de jogo pelo caminho da máquina. A pasta precisa existir (o Docker não a cria como root).
+      - type: bind
+        source: ${JAMALIA_WINGS_DIR:?defina JAMALIA_WINGS_DIR no arquivo .env}
+        target: ${JAMALIA_WINGS_DIR}
+        bind: { create_host_path: false }
+    networks: [panel, games]
+    # Só nesta máquina (127.0.0.1) enquanto não houver HTTPS.
+    ports:
+      - "127.0.0.1:${JAMALIA_WINGS_PORT:-8140}:${JAMALIA_WINGS_PORT:-8140}"
+      - "127.0.0.1:${JAMALIA_WINGS_SFTP_PORT:-2022}:${JAMALIA_WINGS_SFTP_PORT:-2022}"
+
+networks:
+  # Rede interna do painel: o painel fala com o Wings e o Wings fala com o painel por ela.
+  panel:
+    name: ${JAMALIA_INSTANCE:-jamalia}-internal
+    external: true
+  # Rede dos servidores de jogo, criada aqui com o prefixo e as labels do Jamalia.
+  games:
+    name: ${JAMALIA_INSTANCE:-jamalia}-wings
+    labels: *labels
