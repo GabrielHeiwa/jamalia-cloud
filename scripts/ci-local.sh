@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Roda as mesmas verificações do CI nesta máquina: formatação, tipos, build e testes.
+# Sobe um PostgreSQL temporário só para os testes e apaga apenas ele no final.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+container="jamalia-ci-postgres-$$"
+password="$(openssl rand -hex 16)"
+
+cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+echo "==> Instalando dependências"
+pnpm install --frozen-lockfile
+
+echo "==> Formatação e lint (Biome)"
+pnpm check
+
+echo "==> Tipos"
+pnpm typecheck
+
+echo "==> Build"
+pnpm build
+
+echo "==> PostgreSQL temporário ($container)"
+docker run -d --rm --quiet --name "$container" --label io.jamalia.managed=true --label io.jamalia.purpose=ci \
+  -e POSTGRES_USER=jamalia -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=jamalia_test \
+  -p 127.0.0.1::5432 postgres:17-alpine >/dev/null
+until docker exec "$container" pg_isready -U jamalia -d jamalia_test >/dev/null 2>&1; do sleep 1; done
+port="$(docker port "$container" 5432/tcp | head -1 | cut -d: -f2)"
+
+echo "==> Testes"
+DATABASE_URL="postgres://jamalia:${password}@127.0.0.1:${port}/jamalia_test" pnpm test
+
+echo "==> Tudo verde"

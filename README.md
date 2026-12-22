@@ -2,7 +2,55 @@
 
 Painel para gerenciar servidores de jogos, com revisões, ambientes, logs, editor de arquivos e monitoramento de longo prazo em um só lugar.
 
-**Situação:** definição de requisitos. Ainda não há código para instalar.
+**Situação:** etapa 1 em construção. Já sobem o banco e a API.
+
+## Estrutura
+
+| Pasta | O que tem |
+|---|---|
+| `apps/api` | API em Node.js + TypeScript (Fastify, Drizzle e PostgreSQL) |
+| `apps/web` | Telas em Next.js (próximos PRs) |
+| `docs` | Requisitos e documentação |
+| `scripts` | `ci-local.sh`, que roda formatação, tipos, build e testes |
+
+## Subir local no WSL
+
+Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta do repositório.
+
+1. Crie o `.env` com senhas novas (ele nunca vai para o git):
+
+   ```bash
+   cp .env.example .env
+   sed -i "s/^JAMALIA_DB_PASSWORD=.*/JAMALIA_DB_PASSWORD=$(openssl rand -hex 24)/" .env
+   ```
+
+2. Suba o banco e a API. As portas ficam no `.env` (API na 8130 e banco na 5440, só nesta máquina):
+
+   ```bash
+   docker compose up -d --build
+   curl http://localhost:8130/api/v1/health   # {"status":"ok"}
+   ```
+
+3. Para descer: `docker compose down`. Os dados ficam no volume `jamalia-postgres-data`. O `docker compose down -v` apaga o banco.
+
+O Compose só cria o que leva o prefixo da instância (`jamalia-` por padrão) e a label `io.jamalia.managed=true`; nada de outros projetos é tocado.
+
+**Segunda instalação na mesma máquina** (para testar sem derrubar a principal): use outra pasta e, no `.env` dela, mude o prefixo e as portas. Exemplo:
+
+```bash
+sed -i -e "s/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=jamalia-teste/" \
+  -e "s/^JAMALIA_API_PORT=.*/JAMALIA_API_PORT=8131/" -e "s/^JAMALIA_DB_PORT=.*/JAMALIA_DB_PORT=5441/" .env
+```
+
+## Desenvolvimento
+
+```bash
+mise install          # Node e pnpm nas versões do mise.toml
+pnpm install
+./scripts/ci-local.sh # sobe um PostgreSQL temporário, roda tudo e apaga só ele no final
+```
+
+Mudou o `apps/api/src/db/schema.ts`? Gere a migração com `pnpm --filter @jamalia/api db:generate`. A API aplica as migrações sozinha ao iniciar.
 
 ## Etapas
 

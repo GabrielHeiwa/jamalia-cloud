@@ -1,0 +1,61 @@
+# Jamalia Cloud: banco e API.
+# Tudo o que o sistema cria leva o prefixo da instância (JAMALIA_INSTANCE, padrão "jamalia")
+# e a label io.jamalia.managed=true, para o Jamalia nunca mexer no que é de outros projetos.
+# Com outro prefixo e outras portas, duas instalações rodam na mesma máquina sem colidir.
+name: ${JAMALIA_INSTANCE:-jamalia}
+
+x-labels: &labels
+  io.jamalia.managed: "true"
+  io.jamalia.instance: ${JAMALIA_INSTANCE:-jamalia}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ${JAMALIA_INSTANCE:-jamalia}-postgres
+    restart: unless-stopped
+    labels: *labels
+    environment:
+      POSTGRES_USER: jamalia
+      POSTGRES_DB: jamalia
+      POSTGRES_PASSWORD: ${JAMALIA_DB_PASSWORD:?defina JAMALIA_DB_PASSWORD no arquivo .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [internal]
+    # Só nesta máquina (127.0.0.1): o banco não fica exposto na rede.
+    ports:
+      - "127.0.0.1:${JAMALIA_DB_PORT:-5440}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "jamalia", "-d", "jamalia"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      labels: *labels
+    image: ${JAMALIA_INSTANCE:-jamalia}-api:dev
+    container_name: ${JAMALIA_INSTANCE:-jamalia}-api
+    restart: unless-stopped
+    labels: *labels
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://jamalia:${JAMALIA_DB_PASSWORD}@postgres:5432/jamalia
+      LOG_LEVEL: ${JAMALIA_LOG_LEVEL:-info}
+    networks: [internal]
+    # O painel fica só nesta máquina (127.0.0.1); na internet só abre a porta do jogo.
+    ports:
+      - "127.0.0.1:${JAMALIA_API_PORT:-8130}:3000"
+
+volumes:
+  postgres-data:
+    name: ${JAMALIA_INSTANCE:-jamalia}-postgres-data
+    labels: *labels
+
+networks:
+  internal:
+    name: ${JAMALIA_INSTANCE:-jamalia}-internal
+    labels: *labels
