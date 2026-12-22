@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import Fastify from "fastify";
 import type { Config } from "./config.js";
 import { type Db, isDbUnavailable } from "./db/client.js";
+import { allowlistRoutes } from "./routes/allowlist.js";
 import { authRoutes } from "./routes/auth.js";
 import { consoleRoutes } from "./routes/console.js";
 import { fileRoutes } from "./routes/files.js";
@@ -66,6 +67,7 @@ export async function buildApp({ config, db }: { config: Config; db: Db }) {
   await app.register(serverRoutes, { prefix: "/api/v1", db, config });
   await app.register(consoleRoutes, { prefix: "/api/v1", db, config });
   await app.register(fileRoutes, { prefix: "/api/v1", db, config });
+  await app.register(allowlistRoutes, { prefix: "/api/v1", db, config });
   await app.register(wingsRemoteRoutes, { prefix: "/api/remote", db, config });
   return app;
 }
