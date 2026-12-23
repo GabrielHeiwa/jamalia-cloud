@@ -176,25 +176,49 @@ gravar_registro() {
   (umask 077 && mkdir -p "$REGISTROS" && esta_copia >"$(registro)")
 }
 
-# A instalação com este prefixo é desta cópia? Só quando:
-# - o .env já tem a senha do banco (o .env.example copiado à mão vem sem ela);
-# - os containers com as duas labels foram subidos desta pasta (label do Compose com a pasta);
-# - o registro do prefixo aponta para este .env e esta pasta. Sem registro (instalação feita
-#   antes dele, ou à mão), só se houver containers desta pasta, ou nada com as duas labels:
-#   volume sem containers é de uma instalação descida, e outra cópia não a assume.
-instalacao_desta_pasta() {
-  [[ -n "$(env_get JAMALIA_DB_PASSWORD)" ]] || return 1
-  local f=() p fisica
-  fisica="$(cd "$RAIZ" && pwd -P)"
+# Pastas de onde o Compose subiu os containers desta instalação (label com a pasta de origem).
+# Os servidores de jogo não vêm do Compose e não têm essa label: não provam nada, nem a favor
+# nem contra.
+pastas_de_origem() {
+  local f=() p
   mapfile -t f < <(filtro)
   while IFS= read -r p || [[ -n "$p" ]]; do
-    [[ -z "$p" || "$p" == "$RAIZ" || "$p" == "$fisica" ]] || return 1
+    [[ -z "$p" ]] || printf '%s\n' "$p"
   done < <(docker ps -a "${f[@]}" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)
+}
+
+# A instalação com este prefixo é desta cópia (este .env e esta pasta)? Só com prova positiva:
+# - o .env já tem a senha do banco (o .env.example copiado à mão vem sem ela);
+# - nenhum container do Compose desta instalação foi subido de outra pasta;
+# - o registro do prefixo aponta para este .env e esta pasta. Sem registro (instalação feita
+#   antes dele), vale como prova um container do Compose subido desta pasta.
+# Sem registro e sem container do Compose, só é desta pasta quando não existe nada com as duas
+# labels (instalação nova). Se sobrou um volume ou um servidor de jogo, a origem é incerta: não é.
+instalacao_desta_pasta() {
+  [[ -n "$(env_get JAMALIA_DB_PASSWORD)" ]] || return 1
+  local p fisica achou=nao
+  fisica="$(cd "$RAIZ" && pwd -P)"
+  while IFS= read -r p; do
+    [[ "$p" == "$RAIZ" || "$p" == "$fisica" ]] || return 1
+    achou=sim
+  done < <(pastas_de_origem)
   if [[ -f "$(registro)" ]]; then
     [[ "$(cat "$(registro)")" == "$(esta_copia)" ]]
-    return
+  elif [[ "$achou" == sim ]]; then
+    return 0
+  else
+    [[ -z "$(ids_do_jamalia ps -a 2>/dev/null)$(ids_do_jamalia volume ls 2>/dev/null)" ]]
   fi
-  [[ -n "$(ids_do_jamalia ps -a 2>/dev/null)" || -z "$(ids_do_jamalia volume ls 2>/dev/null)" ]]
+}
+
+# Origem incerta: este .env veio de um instalar (tem a senha), sobrou algo com as duas labels
+# (volume do banco ou servidor de jogo), mas não há registro da dona nem container do Compose.
+origem_incerta() {
+  [[ -n "$(env_get JAMALIA_DB_PASSWORD)" && ! -f "$(registro)" && -z "$(pastas_de_origem)" ]] &&
+    [[ -n "$(ids_do_jamalia ps -a 2>/dev/null)$(ids_do_jamalia volume ls 2>/dev/null)" ]]
+}
+texto_origem_incerta() {
+  printf '%s' "Não dá para saber de que pasta é a instalação '$(instancia)': sobrou o banco ou um servidor de jogo dela, mas não há registro da dona ($(registro)) nem container do painel que mostre a pasta. Se ela é mesmo desta pasta e deste .env, suba o painel uma vez daqui (cd $RAIZ && docker compose -p $(instancia) --env-file $ENV_FILE up -d) e rode o comando de novo: o script grava o registro. Se não é, rode na pasta que instalou, ou use outro prefixo."
 }
 
 # subir, descer, estado e desinstalar: só na cópia dona da instalação, antes de qualquer ação.
@@ -274,6 +298,8 @@ verificar() {
     # outra instalação já nesta máquina.
     if instalacao_desta_pasta; then
       NOSSA=sim
+    elif origem_incerta; then
+      faltas+=("$(texto_origem_incerta)")
     elif [[ -f "$(registro)" || -n "$(ids_do_jamalia ps -a)$(ids_do_jamalia volume ls)" ]]; then
       if [[ -f "$ENV_FILE" ]]; then
         faltas+=("O prefixo '$(instancia)' do $ENV_FILE já é de outra instalação nesta máquina (de outra pasta ou outro .env). Troque o JAMALIA_INSTANCE nesse arquivo ou use um .env novo com --env e --prefixo NOME.")

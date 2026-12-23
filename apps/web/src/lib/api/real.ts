@@ -14,6 +14,9 @@ export const real: ResourcesApi = {
   },
   getServer: (id) => request<Server>(`/servers/${encodeURIComponent(id)}`),
   createServer: (body) => request<Server>("/servers", { method: "POST", body }),
+  async suggestPort(machineId) {
+    return (await request<{ port: number }>(`/machines/${encodeURIComponent(machineId)}/free-port`)).port;
+  },
   async power(id, action) {
     await request<void>(`/servers/${encodeURIComponent(id)}/power`, { method: "POST", body: { action } });
   },

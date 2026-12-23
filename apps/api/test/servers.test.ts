@@ -35,25 +35,27 @@ async function listen(server: Server) {
 
 beforeAll(async () => {
   await runMigrations(db);
-  // Paper de mentira: uma versão boa, uma rc, uma que pede Java 8 e uma com Java 25.
+  // Paper de mentira: uma versão boa, uma rc, uma que pede Java 8, uma com Java 25 e uma nova que só
+  // tem build de teste (ALPHA), como nas primeiras semanas de cada versão no Paper.
   paper = createServer((request, response) => {
     const versions = [
+      { version: { id: "26.2", java: { version: { minimum: 25 } } } },
       { version: { id: "26.1", java: { version: { minimum: 25 } } } },
       { version: { id: "1.21.5-rc1", java: { version: { minimum: 21 } } } },
       { version: { id: "1.21.4", java: { version: { minimum: 21 } } } },
       { version: { id: "1.12.2", java: { version: { minimum: 8 } } } },
     ];
-    const build = {
+    const build = (channel: string) => ({
       id: 232,
-      channel: "STABLE",
+      channel,
       downloads: { "server:default": { url: jarUrl, checksums: { sha256: sha } } },
+    });
+    const latest: Record<string, object> = {
+      "/v3/projects/paper/versions/26.2/builds/latest": build("ALPHA"),
+      "/v3/projects/paper/versions/26.1/builds/latest": build("STABLE"),
+      "/v3/projects/paper/versions/1.21.4/builds/latest": build("STABLE"),
     };
-    const body =
-      request.url === "/v3/projects/paper/versions"
-        ? { versions }
-        : request.url === "/v3/projects/paper/versions/1.21.4/builds/latest"
-          ? build
-          : null;
+    const body = request.url === "/v3/projects/paper/versions" ? { versions } : latest[request.url ?? ""];
     response
       .writeHead(body ? 200 : 404, { "content-type": "application/json" })
       .end(JSON.stringify(body ?? {}));
@@ -172,6 +174,25 @@ describe("catálogo de versões", () => {
       ],
     });
     expect((await app.inject({ url: "/api/v1/catalog/minecraft-versions" })).statusCode).toBe(401);
+  });
+
+  it("deixa de fora a versão que só tem build de teste, e a primeira da lista cria servidor", async () => {
+    const response = await app.inject({ url: "/api/v1/catalog/minecraft-versions", cookies });
+    const listed = (response.json().versions as { version: string }[]).map((v) => v.version);
+    expect(listed).not.toContain("26.2");
+    // O formulário marca a primeira da lista: ela precisa criar o servidor.
+    expect(listed[0]).toBe("26.1");
+    const create = (minecraftVersion: string, name: string, port: number) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/servers",
+        cookies,
+        payload: { machineId, name, minecraftVersion, memoryMb: 1024, port, eulaAccepted: true },
+      });
+    const alpha = await create("26.2", "Alfa", 25610);
+    expect(alpha.statusCode).toBe(400);
+    expect(alpha.json().error).toBe("versao_indisponivel");
+    expect((await create(listed[0] ?? "", "Primeira da lista", 25611)).statusCode).toBe(202);
   });
 });
 
@@ -440,7 +461,11 @@ describe("rotas que o Wings chama", () => {
       // Sem aceite, a instalação não grava o eula.txt.
       EULA_ACCEPTED_AT: "",
     });
-    expect(settings.labels).toEqual({ "io.jamalia.managed": "true", "io.jamalia.server": server.id });
+    expect(settings.labels).toEqual({
+      "io.jamalia.managed": "true",
+      "io.jamalia.instance": "jamalia",
+      "io.jamalia.server": server.id,
+    });
     expect(process_configuration.stop).toEqual({ type: "command", value: "stop" });
     // O Wings não troca {{server.*}}: a porta do jogo vai escrita no server.properties.
     expect(process_configuration.configs[0].replace).toEqual([

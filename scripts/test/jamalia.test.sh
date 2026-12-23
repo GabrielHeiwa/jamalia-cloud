@@ -314,6 +314,39 @@ roda -- instalar --env "$TMP/pasta-cheia.env" --prefixo teste-c --porta-web 1859
 espera "pasta só com arquivo escondido também conta como cheia: sem marca, e o instalar avisa" \
   bash -c "test $RC -eq 0 && test ! -e '$TMP/pasta-cheia/.jamalia-instalacao' && grep -q 'já existia com arquivos' '$TMP/saida'"
 
+echo "Revisor rodada 8: sem o registro da dona, só prova positiva vale"
+ENVR="$TMP/r8.env"
+REGR="$TMP/home/.local/state/jamalia/instalacoes/teste-r"
+roda -- instalar --env "$ENVR" --prefixo teste-r --porta-web 18600 --porta-api 18601 --porta-banco 15600 --porta-wings 18602 --porta-sftp 12600 --pasta-wings "$TMP/wings-r"
+espera "instalar grava a dona (este .env e esta pasta), só para o dono ler" \
+  bash -c "test $RC -eq 0 && grep -qx 'env=$ENVR' '$REGR' && grep -qx 'raiz=$(cd "$RAIZ" && pwd -P)' '$REGR' && test \"\$(stat -c %a '$REGR')\" = 600"
+# Outra cópia usa uma cópia do .env de verdade (com as senhas), e a instalação é de antes do registro.
+ENVRC="$TMP/r8-copia.env"
+cp "$ENVR" "$ENVRC"
+rm -f "$REGR"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-r" -- verificar --env "$ENVRC"
+espera "item 3: só o volume do banco e sem registro: outra cópia não passa no verificar" \
+  bash -c "test $RC -ne 0 && grep -q 'Não dá para saber de que pasta é a instalação' '$TMP/saida'"
+espera "item 3: a recusa diz como provar a pasta" tem "$TMP/saida" "docker compose -p teste-r --env-file $ENVRC up -d"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-r" -- instalar --env "$ENVRC"
+espera "item 3: só o volume do banco e sem registro: o instalar não sobe o banco nem grava registro" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$REGR'"
+roda FAKE_IDS="jogo-r" FAKE_PASTA="" FAKE_VOLUMES="vol-r" -- instalar --env "$ENVRC"
+espera "item 1: servidor de jogo parado, sem a pasta de origem, não prova que a pasta é a dona" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$REGR'"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-r" -- instalar --env "$ENVR"
+espera "origem incerta: o instalar recusa também com o .env original, sem adivinhar" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG'"
+roda FAKE_IDS="api-r jogo-r" FAKE_PASTA="$RAIZ" FAKE_VOLUMES="vol-r" -- instalar --env "$ENVR"
+espera "sem registro, com o painel subido desta pasta: instala de novo e grava a dona" \
+  bash -c "test $RC -eq 0 && grep -qx 'env=$ENVR' '$REGR'"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-r" -- instalar --env "$ENVRC"
+espera "com o registro gravado, a cópia do .env em outro arquivo continua recusada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG'"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-r" -- verificar --env "$ENVR"
+espera "com o registro gravado, a dona passa no verificar só com o volume" test "$RC" -eq 0
+espera "item 4: o script tem permissão de execução (o README chama scripts/jamalia.sh direto)" test -x "$SCRIPT"
+
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"
 espera "em nenhum teste rodou sudo, prune ou docker system" test ! -e "$TMP/proibido"

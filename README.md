@@ -39,6 +39,7 @@ Depois: `scripts/jamalia.sh subir`, `descer` e `estado` (os três enxergam os se
 
 - **Prefixo e portas:** `scripts/jamalia.sh instalar --prefixo teste --porta-web 18120 --porta-api 18130 --porta-banco 15440 --porta-wings 18140 --porta-sftp 12022 --env .env.teste` cria uma segunda instalação ao lado da primeira. Use o mesmo `--env` nos outros comandos. Veja todas as opções com `scripts/jamalia.sh --help`.
 - **O que o script toca:** só o que leva as duas labels desta instalação (`io.jamalia.managed=true` e `io.jamalia.instance=<prefixo>`). Ele nunca roda `prune` e não mexe em outros projetos.
+- **Dona da instalação:** o `instalar` grava qual pasta do repositório e qual `.env` são donos do prefixo, em `~/.local/state/jamalia/instalacoes/<prefixo>`. Outra cópia não instala com esse prefixo, nem com uma cópia do `.env`. Se sobrou o banco ou um servidor de jogo de uma instalação sem esse registro e sem o painel no ar, o script não adivinha de que pasta ela é: para e mostra o comando para subir o painel uma vez pela pasta certa.
 - **Rede:** o script não abre portas no roteador nem no firewall. Isso fica com você.
 - **sudo:** o script não usa. Quando falta algo que pede sudo (por exemplo, acesso ao Docker), ele para e mostra o comando para o dono da máquina rodar.
 
@@ -134,6 +135,8 @@ O exemplo usa a instalação padrão, `jq` e o `cookies.txt` da sessão do dono 
    ```
 
 O painel consulta o Wings a cada 10 segundos. A máquina fica `online` até passar 30 segundos sem resposta. Sem jogos, o Wings lê o arquivo local, busca uma lista vazia em `GET /api/remote/servers` e chama `POST /api/remote/servers/reset`. Para baixar o mesmo arquivo novamente, use `GET /api/v1/machines/{id}/wings-config` com a sessão do dono. Desça o Wings antes do painel com `docker compose -f docker-compose.wings.yml down`.
+
+Limites de cada servidor de jogo: a memória é a escolhida no formulário. CPU e disco não têm limite por padrão, e o servidor usa o que a máquina tiver. Para pôr um teto igual para todos, defina no `.env` `JAMALIA_GAME_CPU_PERCENT` (em % de um núcleo, 200 = 2 núcleos) e `JAMALIA_GAME_DISK_MB` (em MiB, 20480 = 20 GiB) e recrie a API com o Compose. Vale para servidores criados ou religados depois disso. Passado o limite de disco, o Wings desliga o servidor e não deixa ligar de novo. `0` volta a ser sem limite.
 
 ## Desenvolvimento
 
