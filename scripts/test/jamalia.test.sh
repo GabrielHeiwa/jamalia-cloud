@@ -13,7 +13,7 @@ BIN="$TMP/bin"
 LOG="$TMP/chamadas.log"
 mkdir -p "$BIN"
 
-for t in bash awk sed od tr head tail df stat id mktemp chmod mv cp mkdir rm cat grep dirname sleep cut readlink; do
+for t in bash awk sed od tr head tail df stat id mktemp chmod mv cp mkdir rm cat grep dirname sleep cut jq readlink; do
   ln -s "$(command -v "$t")" "$BIN/$t"
 done
 falso() {
@@ -25,6 +25,7 @@ DOCKER_FALSO='
 case "$1 ${2:-}" in
   "info "*) [[ -z "${FAKE_DOCKER_INFO_ERRO:-}" ]] || { echo "$FAKE_DOCKER_INFO_ERRO" >&2; exit 1; }; echo 27.5.1 ;;
   "compose version") [[ -z "${FAKE_SEM_COMPOSE:-}" ]] || exit 1; echo "Docker Compose version v2.30.0" ;;
+  "network inspect") exit 1 ;;
   "ps "* | "volume ls" | "network ls" | "image ls")
     if [[ "$*" == *environment_file* ]]; then printf "%s" "${FAKE_PASTA:-}" | awk -v e="${FAKE_ENVFILE:-}" "{ print \$0 \"|\" e }"
     elif [[ "$*" == *working_dir* ]]; then printf "%s" "${FAKE_PASTA:-}"
@@ -34,7 +35,29 @@ case "$1 ${2:-}" in
 esac'
 falso docker "$DOCKER_FALSO"
 falso ss 'printf "%s" "${FAKE_SS:-}"'
-falso curl 'exit 0'
+# curl falso: a API desta instalação responde; endereços de fora só com FAKE_REMOTO_OK.
+falso curl '
+saida="" url="" corpo=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+  -o) saida="$2" && shift 2 ;;
+  --data-binary) corpo=1 && shift 2 ;;
+  -b | -c | -m | -w | -X | -H) shift 2 ;;
+  -*) shift ;;
+  *) url="$1" && shift ;;
+  esac
+done
+((corpo == 0)) || { cat >>"$FAKE_CORPOS"; echo >>"$FAKE_CORPOS"; }
+case "$url" in
+*/api/v1/health) exit 0 ;;
+*/api/v1/auth/login) code="${FAKE_LOGIN:-200}" resp="{}" ;;
+*/api/v1/auth/logout) code=204 resp="" ;;
+*/api/v1/machines) code="${FAKE_CADASTRO:-201}" resp="$(cat "$FAKE_RESPOSTA")" ;;
+*/api/v1/machines/*) code=200 resp="{\"status\":\"online\"}" ;;
+*) [[ -n "${FAKE_REMOTO_OK:-}" ]] || exit 6; exit 0 ;;
+esac
+[[ -z "$saida" ]] || printf "%s" "$resp" >"$saida"
+printf "%s" "$code"'
 falso sudo 'echo "sudo $*" >>"$FAKE_PROIBIDO"'
 touch "$TMP/docker.sock"
 
@@ -66,9 +89,17 @@ roda() {
   [[ " ${vars[*]} " == *" FAKE_ENVFILE="* ]] || vars+=("FAKE_ENVFILE=$env_cmd")
   : >"$LOG"
   RC=0
+  : >"$CORPOS"
   env -i PATH="$BIN" HOME="$TMP/home" USER=teste FAKE_LOG="$LOG" FAKE_PROIBIDO="$TMP/proibido" JAMALIA_MEMINFO="$TMP/meminfo" \
+    FAKE_CORPOS="$CORPOS" FAKE_RESPOSTA="$TMP/resposta.json" \
     JAMALIA_DOCKER_SOCK="$TMP/docker.sock" JAMALIA_MIN_DISK_MB=1 JAMALIA_ESPERA_API_S=2 "${vars[@]}" \
-    bash "$SCRIPT" "$@" >"$TMP/saida" 2>&1 </dev/null || RC=$?
+    bash "$SCRIPT" "$@" >"$TMP/saida" 2>&1 <"${ENTRADA:-/dev/null}" || RC=$?
+}
+CORPOS="$TMP/corpos.log"
+# config_wings <prefixo> <porta wings> <porta sftp> <pasta>: config.yml como o painel gera.
+config_wings() {
+  printf 'token: "token-da-maquina-123"\napi:\n  port: %s\nsystem:\n  root_directory: "%s"\n  sftp:\n    bind_port: %s\n' "$2" "$4" "$3"
+  printf 'docker:\n  network:\n    name: "%s-wings"\nremote: "http://%s-api:3000"\n' "$1" "$1"
 }
 memoria() { printf 'MemTotal: 16000000 kB\nMemAvailable: %s kB\n' "$1" >"$TMP/meminfo"; }
 mkdir -p "$TMP/home"
@@ -134,6 +165,7 @@ espera "pasta do Wings criada só para o dono (700)" test "$(stat -c %a "$TMP/wi
 espera "sobe com o .env desta instalação" tem "$LOG" "docker compose --project-directory $RAIZ --env-file $ENV -f $RAIZ/docker-compose.yml up -d --build"
 espera "mostra o endereço do painel" tem "$TMP/saida" "Painel: http://localhost:18120"
 espera "diz que não mexe em roteador nem firewall" tem "$TMP/saida" "não abre portas no roteador nem no firewall"
+espera "a dica do comando wings repete o --env" tem "$TMP/saida" "scripts/jamalia.sh wings --env $ENV --usuario NOME"
 
 antes="$(grep -E '^JAMALIA_(DB_PASSWORD|SETUP_TOKEN|SECRET_KEY)=' "$ENV")"
 roda -- instalar --env "$ENV"
@@ -185,6 +217,54 @@ espera "subir sobe painel e Wings" bash -c "grep -q 'docker-compose.yml up -d' '
 roda -- estado --env "$ENV"
 espera "estado mostra jogos e API" bash -c "grep -q 'Servidores de jogo' '$TMP/saida' && grep -q 'API: respondendo' '$TMP/saida'"
 
+echo "E1-02: ligar o Wings"
+roda -- wings --env "$ENV2"
+espera "sem --usuario: explica" tem "$TMP/saida" "Diga o usuário do dono com --usuario NOME"
+config_wings teste-y 18141 12023 "$TMP/wings2" >"$TMP/config-y.yml"
+jq -n --rawfile c "$TMP/config-y.yml" '{machine: {id: "m1"}, wingsConfig: $c}' >"$TMP/resposta.json"
+printf 'senha-do-dono-456\n' >"$TMP/senha"
+ENTRADA="$TMP/senha" roda -- wings --env "$ENV2" --usuario dono --nome "Casa" --endereco 192.168.0.10
+espera "cadastra a máquina e liga o Wings" test "$RC" -eq 0
+espera "config.yml na pasta do Wings, só para o dono (600)" test "$(stat -c %a "$TMP/wings2/config.yml" 2>/dev/null)" = 600
+espera "a senha vai pela entrada do curl, não por argumento" bash -c "grep -q senha-do-dono-456 '$CORPOS' && ! grep -q senha-do-dono-456 '$LOG'"
+espera "o token da máquina não aparece na saída" nao_tem "$TMP/saida" "token-da-maquina-123"
+espera "cadastra com o Wings desta instalação, portas e pasta" bash -c "jq -e 'select(.wingsHost == \"teste-y-wings\" and .wingsPort == 18141 and .sftpPort == 12023 and .name == \"Casa\" and .address == \"192.168.0.10\" and .dataDir == \"$TMP/wings2\")' '$CORPOS' >/dev/null"
+espera "sobe o Wings com o .env desta instalação" tem "$LOG" "docker compose --project-directory $RAIZ --env-file $ENV2 -f $RAIZ/docker-compose.wings.yml up -d"
+espera "espera a máquina responder" tem "$TMP/saida" "Máquina 'Casa' respondendo ao painel"
+espera "encerra a sessão do dono no painel no fim" tem "$LOG" "http://127.0.0.1:18131/api/v1/auth/logout"
+rm "$TMP/wings2/config.yml"
+ENTRADA="$TMP/senha" roda FAKE_CADASTRO=409 -- wings --env "$ENV2" --usuario dono
+espera "nome repetido: explica como seguir" tem "$TMP/saida" "Já existe uma máquina chamada 'Esta máquina'"
+espera "nome repetido: a dica repete o --env" tem "$TMP/saida" "scripts/jamalia.sh wings --env $ENV2 --config ARQUIVO"
+espera "nome repetido: encerra a sessão do dono mesmo com erro" tem "$LOG" "/api/v1/auth/logout"
+ENTRADA="$TMP/senha" roda FAKE_LOGIN=401 -- wings --env "$ENV2" --usuario dono
+espera "senha errada: explica e não sobe nada" bash -c "grep -q 'Confira usuário e senha' '$TMP/saida' && ! grep -q 'wings.yml up' '$LOG'"
+espera "senha errada: sem sessão aberta, não chama a saída" nao_tem "$LOG" "/api/v1/auth/logout"
+config_wings teste-y 18999 12023 "$TMP/wings2" >"$TMP/config-errado.yml"
+roda -- wings --env "$ENV2" --config "$TMP/config-errado.yml"
+espera "--config com portas de outra instalação é recusado" tem "$TMP/saida" "não batem com as desta instalação"
+roda -- wings --env "$ENV2" --config "$TMP/config-y.yml"
+espera "--config certo: copia e sobe o Wings" bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG' && test \"\$(stat -c %a '$TMP/wings2/config.yml')\" = 600"
+falso docker 'printf "projeto=%s %s\n" "${COMPOSE_PROJECT_NAME:-}" "$*" >>"$FAKE_LOG"'"$DOCKER_FALSO"
+roda JAMALIA_INSTANCE=outra COMPOSE_PROJECT_NAME=outra -- wings --env "$ENV2" --config "$TMP/config-y.yml"
+espera "wings com JAMALIA_INSTANCE e COMPOSE_PROJECT_NAME no terminal: o projeto do Wings é o do .env" \
+  bash -c "grep -qE '^projeto=teste-y-wings compose .*wings.yml up -d' '$LOG' && ! grep -qE '^projeto=outra' '$LOG'"
+falso docker "$DOCKER_FALSO"
+
+ENV3="$TMP/remota.env"
+config_wings teste-r 18142 12024 "$TMP/wings-r" >"$TMP/config-r.yml"
+roda -- wings --env "$ENV3" --config "$TMP/config-r.yml"
+espera "outra máquina sem alcançar o painel: para e explica" bash -c "test $RC -ne 0 && grep -q 'não alcança o painel em http://teste-r-api:3000' '$TMP/saida'"
+espera "outra máquina sem alcançar o painel: nada instalado" bash -c "test ! -e '$ENV3' && ! grep -q compose '$LOG'"
+roda FAKE_REMOTO_OK=1 -- wings --env "$ENV3" --config "$TMP/config-r.yml"
+espera "outra máquina: instala só o Wings" bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG' && ! grep -q 'docker-compose.yml' '$LOG'"
+espera "outra máquina: .env só do Wings, sem senhas do painel" bash -c "grep -qx JAMALIA_SO_WINGS=true '$ENV3' && grep -qx JAMALIA_DB_PASSWORD= '$ENV3' && grep -qx JAMALIA_INSTANCE=teste-r '$ENV3'"
+espera "outra máquina: rede criada com as duas labels" tem "$LOG" "docker network create --label io.jamalia.managed=true --label io.jamalia.instance=teste-r teste-r-internal"
+espera "outra máquina: grava a marca da instalação na pasta do Wings" grep -qx teste-r "$TMP/wings-r/.jamalia-instalacao"
+roda -- desinstalar --env "$ENV3" --apagar-dados --confirmar teste-r
+espera "outra máquina: desinstala só o Wings" bash -c "test $RC -eq 0 && grep -q 'wings.yml down' '$LOG' && ! grep -q 'docker-compose.yml' '$LOG' && test ! -e '$ENV3'"
+espera "outra máquina: --apagar-dados apaga a pasta do Wings, que tem a marca" test ! -e "$TMP/wings-r"
+
 echo "Desinstalar"
 roda -- desinstalar --env "$ENV"
 espera "sem confirmação não remove nada" bash -c "test $RC -ne 0 && ! grep -q ' down' '$LOG'"
@@ -223,6 +303,11 @@ echo "Pasta do Wings, jogos antigos e reinstalar"
 espera "instalar grava a marca da instalação na pasta do Wings" grep -qx teste-x "$TMP/wings/.jamalia-instalacao"
 roda -- instalar --env "$ENV2" --pasta-wings "$TMP/wings"
 espera "instalar recusa a pasta do Wings de outra instalação" bash -c "test $RC -ne 0 && grep -q \"é da instalação 'teste-x'\" '$TMP/saida'"
+config_wings teste-y 18141 12023 "$TMP/wings" >"$TMP/config-y-x.yml"
+sed -i "s|^JAMALIA_WINGS_DIR=.*|JAMALIA_WINGS_DIR=$TMP/wings|" "$ENV2"
+roda -- wings --env "$ENV2" --config "$TMP/config-y-x.yml"
+espera "wings --config recusa a pasta do Wings de outra instalação" \
+  bash -c "test $RC -ne 0 && grep -q \"é da instalação 'teste-x'\" '$TMP/saida' && ! grep -q 'wings.yml up' '$LOG'"
 sed -i "s|^JAMALIA_WINGS_DIR=.*|JAMALIA_WINGS_DIR=$TMP/outra-pasta|" "$ENV2"
 roda -- desinstalar --env "$ENV2" --apagar-dados --confirmar teste-y
 espera "desinstalar --apagar-dados não apaga a pasta do .env sem a marca da instalação" \
@@ -322,6 +407,37 @@ roda -- instalar --env "$TMP/pasta-cheia.env" --prefixo teste-c --porta-web 1859
 espera "pasta só com arquivo escondido também conta como cheia: sem marca, e o instalar avisa" \
   bash -c "test $RC -eq 0 && test ! -e '$TMP/pasta-cheia/.jamalia-instalacao' && grep -q 'já existia com arquivos' '$TMP/saida'"
 
+echo "Wings: só a cópia dona, e pasta que já existia"
+ENVW="$TMP/so-wings.env"
+config_wings teste-w 18600 12600 "$TMP/wings-w" >"$TMP/config-w.yml"
+roda FAKE_REMOTO_OK=1 -- wings --env "$ENVW" --config "$TMP/config-w.yml"
+REGW="$TMP/home/.local/state/jamalia/instalacoes/teste-w"
+espera "só o Wings: grava quem é a dona, como o instalar" bash -c "test $RC -eq 0 && grep -qx 'env=$ENVW' '$REGW'"
+roda -- subir --env "$ENVW"
+espera "só o Wings: a dona sobe (o .env sem senha do banco vale aqui)" \
+  bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG' && ! grep -q 'docker-compose.yml' '$LOG'"
+ENVW2="$TMP/so-wings-copia.env"
+cp "$ENVW" "$ENVW2"
+roda -- descer --env "$ENVW2"
+espera "só o Wings: descer com o .env copiado para outra cópia recusa" \
+  bash -c "test $RC -ne 0 && ! grep -q 'wings.yml down' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
+roda -- wings --env "$ENVW2" --config "$TMP/config-w.yml"
+espera "wings de outra cópia recusa e não sobe nada" bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
+roda -- descer --env "$ENVW"
+espera "só o Wings: a dona desce" bash -c "test $RC -eq 0 && grep -q 'wings.yml down' '$LOG'"
+mkdir -p "$TMP/pasta-q" && touch "$TMP/pasta-q/mundo-antigo"
+config_wings teste-q 18605 12605 "$TMP/pasta-q" >"$TMP/config-q.yml"
+roda FAKE_REMOTO_OK=1 -- wings --env "$TMP/q.env" --config "$TMP/config-q.yml"
+espera "só o Wings numa pasta que já existia com arquivos: sem marca, e avisa" \
+  bash -c "test $RC -eq 0 && test ! -e '$TMP/pasta-q/.jamalia-instalacao' && test -e '$TMP/pasta-q/mundo-antigo' && grep -q 'já existia com arquivos' '$TMP/saida'"
+ENVP="$TMP/pasta-p.env"
+mkdir -p "$TMP/pasta-p" && touch "$TMP/pasta-p/mundo-antigo"
+roda -- instalar --env "$ENVP" --prefixo teste-p --porta-web 18610 --porta-api 18611 --porta-banco 15610 --porta-wings 18612 --porta-sftp 12610 --pasta-wings "$TMP/pasta-p"
+config_wings teste-p 18612 12610 "$TMP/pasta-p" >"$TMP/config-p.yml"
+roda -- wings --env "$ENVP" --config "$TMP/config-p.yml"
+espera "wings --config depois do instalar não marca a pasta que já existia com arquivos" \
+  bash -c "test $RC -eq 0 && test -e '$TMP/pasta-p/config.yml' && test ! -e '$TMP/pasta-p/.jamalia-instalacao'"
+
 echo "Revisor rodada 8: sem o registro da dona, só prova positiva vale"
 ENVR="$TMP/r8.env"
 REGR="$TMP/home/.local/state/jamalia/instalacoes/teste-r"
@@ -390,6 +506,41 @@ roda FAKE_IDS= FAKE_VOLUMES=vol-s -- subir --env "$ENVSC"
 espera "item 2: depois do registro, a cópia do .env em outro arquivo continua recusada" \
   bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
 
+echo "Revisor rodada 8: Wings sem o registro da dona"
+ENVT="$TMP/r8t.env"
+REGT="$TMP/home/.local/state/jamalia/instalacoes/teste-t"
+roda -- instalar --env "$ENVT" --prefixo teste-t --porta-web 18620 --porta-api 18621 --porta-banco 15620 --porta-wings 18622 --porta-sftp 12620 --pasta-wings "$TMP/wings-t"
+config_wings teste-t 18622 12620 "$TMP/wings-t" >"$TMP/config-r8t.yml"
+ENVTC="$TMP/r8t-copia.env"
+cp "$ENVT" "$ENVTC"
+rm -f "$REGT"
+roda FAKE_IDS=jogo-t FAKE_PASTA= FAKE_VOLUMES=vol-t -- wings --env "$ENVTC" --config "$TMP/config-r8t.yml"
+espera "item 1: wings de outra cópia, só com o jogo parado e o banco: recusa, explica e não sobe nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$TMP/wings-t/config.yml' && grep -q 'Não dá para saber de que pasta' '$TMP/saida'"
+ENVU="$TMP/r8u.env"
+REGU="$TMP/home/.local/state/jamalia/instalacoes/teste-u"
+config_wings teste-u 18625 12625 "$TMP/wings-u" >"$TMP/config-r8u.yml"
+roda FAKE_REMOTO_OK=1 -- wings --env "$ENVU" --config "$TMP/config-r8u.yml"
+ENVUC="$TMP/r8u-copia.env"
+cp "$ENVU" "$ENVUC"
+rm -f "$REGU"
+roda FAKE_IDS=jogo-u FAKE_PASTA= -- subir --env "$ENVUC"
+espera "item 1, só o Wings: subir de outra cópia, só com o jogo parado: recusa e não sobe nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'Não dá para saber de que pasta' '$TMP/saida'"
+espera "item 1, só o Wings: a recusa mostra o comando do Wings para provar a pasta" \
+  tem "$TMP/saida" "docker compose -p teste-u-wings --env-file $ENVUC -f docker-compose.wings.yml up -d"
+roda FAKE_IDS=jogo-u FAKE_PASTA= -- descer --env "$ENVUC"
+espera "item 1, só o Wings: descer de outra cópia, só com o jogo parado: recusa e não para nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' down' '$LOG' && ! grep -q '^docker stop' '$LOG' && test ! -e '$REGU'"
+roda FAKE_IDS=wings-u FAKE_PASTA="$RAIZ" -- descer --env "$ENVU"
+espera "item 2, só o Wings: a dona desce o Wings de antes do registro e grava a dona" \
+  bash -c "test $RC -eq 0 && grep -q 'wings.yml down' '$LOG' && grep -qx 'env=$ENVU' '$REGU'"
+roda FAKE_IDS=jogo-u FAKE_PASTA= -- subir --env "$ENVU"
+espera "item 2, só o Wings: com o Wings descido e o jogo parado, a dona ainda sobe" \
+  bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG'"
+roda FAKE_IDS=jogo-u FAKE_PASTA= -- subir --env "$ENVUC"
+espera "item 2, só o Wings: depois do registro, a cópia do .env continua recusada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
 echo "Revisor rodada 9: mesma pasta, outro .env com o mesmo prefixo"
 ENVV="$TMP/r9.env"
 REGV="$TMP/home/.local/state/jamalia/instalacoes/teste-r9a"
@@ -515,6 +666,75 @@ ln -s r9z.env "$TMP/r9z-link.env"
 roda FAKE_IDS="api-z" FAKE_PASTA="$RAIZ" FAKE_VOLUMES="vol-z" FAKE_ENVFILE="$ENVZ" -- desinstalar --env "$TMP/r9z-link.env" --apagar-dados --confirmar teste-r9c
 espera "desinstalar --apagar-dados por um link para o .env: apaga o link e o .env real, com as senhas" \
   bash -c "test $RC -eq 0 && test ! -e '$TMP/r9z-link.env' && test ! -L '$TMP/r9z-link.env' && test ! -e '$ENVZ'"
+
+echo "Revisor rodada 9: Wings com outro .env na mesma pasta"
+ENVD="$TMP/r9d.env"
+REGD="$TMP/home/.local/state/jamalia/instalacoes/teste-r9d"
+roda -- instalar --env "$ENVD" --prefixo teste-r9d --porta-web 18730 --porta-api 18731 --porta-banco 15730 --porta-wings 18732 --porta-sftp 12730 --pasta-wings "$TMP/wings-r9d"
+espera "instala a dona do teste-r9d" test "$RC" -eq 0
+config_wings teste-r9d 18732 12730 "$TMP/wings-r9d" >"$TMP/config-r9d.yml"
+ENVDO="$TMP/r9d-outro.env"
+sed -E 's/^(JAMALIA_(DB_PASSWORD|SETUP_TOKEN|SECRET_KEY))=.*/\1=outra-chave/' "$ENVD" >"$ENVDO"
+rm -f "$REGD"
+PAINELD=(FAKE_IDS="api-d" FAKE_PASTA="$RAIZ" FAKE_VOLUMES="vol-d" FAKE_ENVFILE="$ENVD")
+roda "${PAINELD[@]}" -- wings --env "$ENVDO" --config "$TMP/config-r9d.yml"
+espera "wings com outro .env na mesma pasta: recusa, não sobe nada, não grava config.yml nem registro" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$TMP/wings-r9d/config.yml' && test ! -e '$REGD' && grep -q 'não é a dona' '$TMP/saida'"
+roda "${PAINELD[@]}" -- wings --env "$ENVD" --config "$TMP/config-r9d.yml"
+espera "wings com o .env original: sobe o Wings e grava a dona" \
+  bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG' && grep -qx 'env=$ENVD' '$REGD'"
+roda "${PAINELD[@]}" -- wings --env "$ENVDO" --config "$TMP/config-r9d.yml"
+espera "wings com outro .env, depois do registro: continua recusado" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
+
+ENVE="$TMP/r9e.env"
+REGE="$TMP/home/.local/state/jamalia/instalacoes/teste-r9e"
+config_wings teste-r9e 18735 12735 "$TMP/wings-r9e" >"$TMP/config-r9e.yml"
+roda FAKE_REMOTO_OK=1 -- wings --env "$ENVE" --config "$TMP/config-r9e.yml"
+espera "só o Wings: instala a dona do teste-r9e" bash -c "test $RC -eq 0 && grep -qx 'env=$ENVE' '$REGE'"
+# Cópia exata com outro nome, na mesma pasta; a instalação é de antes do registro e o Wings está
+# ligado, subido desta pasta com o .env original.
+ENVEO="$TMP/r9e-outro.env"
+cp "$ENVE" "$ENVEO"
+rm -f "$REGE"
+WINGSE=(FAKE_IDS="wings-e" FAKE_PASTA="$RAIZ" FAKE_ENVFILE="$ENVE")
+roda "${WINGSE[@]}" -- estado --env "$ENVEO"
+espera "só o Wings: estado com outro .env na mesma pasta recusa e não grava registro" \
+  bash -c "test $RC -ne 0 && test ! -e '$REGE' && grep -q 'não é a dona' '$TMP/saida'"
+roda "${WINGSE[@]}" -- subir --env "$ENVEO"
+espera "só o Wings: subir com outro .env recusa e não sobe nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$REGE'"
+roda "${WINGSE[@]}" -- descer --env "$ENVEO"
+espera "só o Wings: descer com outro .env recusa e não para nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' down' '$LOG' && ! grep -q '^docker stop' '$LOG' && test ! -e '$REGE'"
+roda "${WINGSE[@]}" -- wings --env "$ENVEO" --config "$TMP/config-r9e.yml"
+espera "só o Wings: wings com outro .env recusa e não sobe nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$REGE'"
+roda "${WINGSE[@]}" -- desinstalar --env "$ENVEO" --apagar-dados --confirmar teste-r9e
+espera "só o Wings: desinstalar --apagar-dados com outro .env recusa e não apaga nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' down' '$LOG' && test -d '$TMP/wings-r9e' && test -f '$ENVE' && test ! -e '$REGE'"
+roda "${WINGSE[@]}" FAKE_REMOTO_OK=1 -- wings --env "$TMP/r9e-novo.env" --config "$TMP/config-r9e.yml"
+espera "só o Wings: config.yml com um .env novo na mesma pasta recusa e não cria o .env" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$TMP/r9e-novo.env' && test ! -e '$REGE'"
+roda "${WINGSE[@]}" -- estado --env "$ENVE"
+espera "só o Wings: o .env original continua dono e grava o registro" \
+  bash -c "test $RC -eq 0 && grep -qx 'env=$ENVE' '$REGE'"
+ln -s "$ENVE" "$TMP/r9e-link.env"
+ln -s "$ENVEO" "$TMP/r9e-link-outro.env"
+roda "${WINGSE[@]}" -- estado --env "$TMP/r9e-link.env"
+espera "só o Wings: link para o .env original vale" test "$RC" -eq 0
+roda "${WINGSE[@]}" -- estado --env "$TMP/r9e-link-outro.env"
+espera "só o Wings: link para o outro .env é recusado" bash -c "test $RC -ne 0 && grep -q 'não é a dona' '$TMP/saida'"
+roda "${WINGSE[@]}" -- descer --env "$ENVE"
+espera "só o Wings: o original desce" bash -c "test $RC -eq 0 && grep -q 'wings.yml down' '$LOG'"
+roda FAKE_IDS= FAKE_PASTA= -- subir --env "$ENVE"
+espera "só o Wings: o original sobe de novo" bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG'"
+roda FAKE_IDS= FAKE_PASTA= -- subir --env "$ENVEO"
+espera "só o Wings: com o Wings descido, o outro .env continua recusado" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG'"
+roda "${WINGSE[@]}" -- desinstalar --env "$ENVE" --apagar-dados --confirmar teste-r9e
+espera "só o Wings: o original desinstala com --apagar-dados" \
+  bash -c "test $RC -eq 0 && test ! -e '$TMP/wings-r9e' && test ! -e '$ENVE' && test ! -e '$REGE'"
 
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"

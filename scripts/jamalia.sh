@@ -36,6 +36,13 @@ declare -A NOME_DA_PORTA=([JAMALIA_WEB_PORT]=painel [JAMALIA_API_PORT]=API [JAMA
 declare -A OPC=()
 APAGAR_DADOS=0
 CONFIRMAR=""
+CONFIG=""
+USUARIO=""
+NOME_MAQUINA="Esta máquina"
+ENDERECO="127.0.0.1"
+MAQUINA_ID=""
+SESSAO=""
+LOGADO=0
 NOSSA=nao
 
 uso() {
@@ -48,6 +55,8 @@ Comandos
   subir         sobe o que já foi instalado
   descer        desce o Wings, os servidores de jogo e o painel, sem apagar dados
   estado        mostra o que está no ar
+  wings         liga esta máquina ao painel: cadastra a máquina e sobe o Wings; com --config,
+                usa o config.yml baixado do painel (numa máquina sem o painel, instala só o Wings)
   desinstalar   remove containers, redes e imagens desta instalação e mantém os dados
                 (banco, pasta do Wings e .env), a não ser com --apagar-dados
 
@@ -56,6 +65,10 @@ Opções
   --prefixo NOME       prefixo da instalação (padrão: jamalia; só na primeira instalação)
   --porta-web N  --porta-api N  --porta-banco N  --porta-wings N  --porta-sftp N
   --pasta-wings DIR    pasta dos dados do Wings (padrão: ~/<prefixo>-wings; fica gravada no .env)
+  --usuario NOME       com wings: usuário do dono no painel (a senha é pedida sem aparecer)
+  --nome NOME          com wings: nome da máquina no painel (padrão: Esta máquina)
+  --endereco IP        com wings: endereço que os jogadores usam para entrar (padrão: 127.0.0.1)
+  --config ARQUIVO     com wings: config.yml baixado em Máquinas, no painel
   --apagar-dados       com desinstalar: apaga também o banco, a pasta do Wings gravada no .env
                        (só se tiver a marca desta instalação) e o .env
   --confirmar NOME     confirma a desinstalação sem perguntar (NOME = prefixo)
@@ -153,6 +166,9 @@ todos_os_jogos() {
 
 wings_instalado() { [[ -f "$(pasta_wings)/config.yml" ]]; }
 
+# Instalação só do Wings (máquina sem o painel): não há banco, API nem painel para subir.
+so_wings() { [[ "$(env_get JAMALIA_SO_WINGS)" == true ]]; }
+
 # Marca gravada pelo instalar na pasta do Wings: o desinstalar --apagar-dados só apaga a pasta
 # que tem a marca com o prefixo desta instalação. Pasta que já existia com arquivos não ganha marca.
 MARCA=.jamalia-instalacao
@@ -177,6 +193,19 @@ gravar_registro() {
   (umask 077 && mkdir -p "$REGISTROS" && esta_copia >"$(registro)")
 }
 
+# Cria e marca a pasta do Wings ($1, com a marca atual $2). Pasta que já existia com arquivos
+# não ganha a marca: o desinstalar --apagar-dados nunca a apaga.
+marcar_pasta_wings() {
+  local dir="$1" marca="$2"
+  if [[ -z "$marca" && -d "$dir" ]] && ! pasta_vazia "$dir"; then
+    msg "A pasta do Wings $dir já existia com arquivos: não marquei como desta instalação."
+    msg "O desinstalar --apagar-dados não vai apagá-la; o que for do Jamalia, apague à mão."
+  else
+    [[ -d "$dir" ]] || (umask 077 && mkdir -p "$dir")
+    [[ -n "$marca" ]] || instancia >"$dir/$MARCA"
+  fi
+}
+
 # Pasta e .env com que o Compose subiu cada container desta instalação, uma linha "pasta|.env"
 # por container (labels com.docker.compose.project.working_dir e .environment_file). O .env vem
 # como foi passado ao Compose, vazio se ele subiu sem --env-file, e com vírgulas se foram vários.
@@ -194,7 +223,8 @@ pastas_de_origem() {
 subido_daqui() { [[ "$(canonico "$1")" == "$(canonico "$RAIZ")" && -n "$2" && "$2" != *,* && "$(canonico "$2")" == "$(canonico "$ENV_FILE")" ]]; }
 
 # A instalação com este prefixo é desta cópia (este .env e esta pasta)? Só com prova positiva:
-# - o .env já tem a senha do banco (o .env.example copiado à mão vem sem ela);
+# - o .env já tem a senha do banco (o .env.example copiado à mão vem sem ela), salvo na
+#   instalação só do Wings, que não tem banco;
 # - todo container do Compose desta instalação foi subido desta pasta e com este mesmo .env
 #   (outro arquivo na mesma pasta, com o mesmo prefixo, não serve);
 # - o registro do prefixo aponta para este .env e esta pasta. Sem registro (instalação feita
@@ -202,7 +232,7 @@ subido_daqui() { [[ "$(canonico "$1")" == "$(canonico "$RAIZ")" && -n "$2" && "$
 # Sem registro e sem container do Compose, só é desta pasta quando não existe nada com as duas
 # labels (instalação nova). Se sobrou um volume ou um servidor de jogo, a origem é incerta: não é.
 instalacao_desta_pasta() {
-  [[ -n "$(env_get JAMALIA_DB_PASSWORD)" ]] || return 1
+  so_wings || [[ -n "$(env_get JAMALIA_DB_PASSWORD)" ]] || return 1
   local p e achou=nao
   while IFS='|' read -r p e; do
     subido_daqui "$p" "$e" || return 1
@@ -217,12 +247,12 @@ instalacao_desta_pasta() {
   fi
 }
 
-# Origem incerta: este .env veio de um instalar (tem a senha), mas não dá para saber com que .env
-# a instalação foi subida: um container do Compose desta pasta não mostra o .env (subido sem
-# --env-file ou com vários), ou sobrou algo com as duas labels (volume do banco ou servidor de
+# Origem incerta: este .env veio de um instalar (tem a senha, ou é só do Wings), mas não dá para
+# saber com que .env a instalação foi subida: um container do Compose desta pasta não mostra o
+# .env (subido sem --env-file ou com vários), ou sobrou algo com as duas labels (volume do banco ou servidor de
 # jogo) sem registro da dona nem container do Compose.
 origem_incerta() {
-  [[ -n "$(env_get JAMALIA_DB_PASSWORD)" ]] || return 1
+  { so_wings || [[ -n "$(env_get JAMALIA_DB_PASSWORD)" ]]; } || return 1
   local p e
   while IFS='|' read -r p e; do
     [[ "$(canonico "$p")" != "$(canonico "$RAIZ")" || (-n "$e" && "$e" != *,*) ]] || return 0
@@ -242,7 +272,13 @@ onde_foi_subida() {
   return 0
 }
 texto_origem_incerta() {
-  printf '%s' "Não dá para saber de que pasta é a instalação '$(instancia)' nem com que .env ela foi subida: sobrou só o banco ou um servidor de jogo dela, sem registro da dona ($(registro)), ou o painel foi subido sem --env-file. Se ela é mesmo desta pasta e deste .env, suba o painel uma vez daqui (cd $RAIZ && docker compose -p $(instancia) --env-file $ENV_FILE up -d --force-recreate) e rode o comando de novo: o script grava o registro. Se não é, rode na pasta e com o .env que instalaram, ou use outro prefixo."
+  local o="o painel" c
+  c="docker compose -p $(instancia) --env-file $ENV_FILE up -d --force-recreate"
+  if so_wings; then
+    o="o Wings"
+    c="docker compose -p $(instancia)-wings --env-file $ENV_FILE -f docker-compose.wings.yml up -d --force-recreate"
+  fi
+  printf '%s' "Não dá para saber de que pasta é a instalação '$(instancia)' nem com que .env ela foi subida: sobrou só o banco ou um servidor de jogo dela, sem registro da dona ($(registro)), ou $o foi subido sem --env-file. Se ela é mesmo desta pasta e deste .env, suba $o uma vez daqui (cd $RAIZ && $c) e rode o comando de novo: o script grava o registro. Se não é, rode na pasta e com o .env que instalaram, ou use outro prefixo."
 }
 
 # subir, descer, estado e desinstalar: só na cópia dona da instalação, antes de qualquer ação.
@@ -389,6 +425,7 @@ gerar_env() {
   if [[ ! -f "$ENV_FILE" ]]; then
     (umask 077 && cp "$RAIZ/.env.example" "$ENV_FILE")
     env_set JAMALIA_WEB_SIMULADO false
+    [[ "${1:-}" != so_wings ]] || env_set JAMALIA_SO_WINGS true
   fi
   chmod 600 "$ENV_FILE"
   local k
@@ -399,6 +436,7 @@ gerar_env() {
   [[ -n "$(env_get JAMALIA_UID)" ]] || env_set JAMALIA_UID "$(id -u)"
   [[ -n "$(env_get JAMALIA_GID)" ]] || env_set JAMALIA_GID "$(id -g)"
   [[ -n "$(env_get JAMALIA_DOCKER_GID)" ]] || env_set JAMALIA_DOCKER_GID "$(stat -c %g "$DOCKER_SOCK")"
+  ! so_wings || return 0
 
   # Senhas e chaves novas a cada instalação; as que já existem nunca são trocadas.
   local par gerados=()
@@ -438,13 +476,7 @@ instalar() {
   verificar
   gerar_env
   gravar_registro
-  if [[ -z "$marca" && -d "$dir" ]] && ! pasta_vazia "$dir"; then
-    msg "A pasta do Wings $dir já existia com arquivos: não marquei como desta instalação."
-    msg "O desinstalar --apagar-dados não vai apagá-la; o que for do Jamalia, apague à mão."
-  else
-    [[ -d "$dir" ]] || (umask 077 && mkdir -p "$dir")
-    [[ -n "$marca" ]] || instancia >"$dir/$MARCA"
-  fi
+  marcar_pasta_wings "$dir" "$marca"
   msg "Subindo banco, API e painel (a primeira vez demora alguns minutos)..."
   compose up -d --build
   esperar_api
@@ -461,7 +493,7 @@ instalar() {
   if wings_instalado; then
     msg "  O Wings desta máquina voltou junto. Para subir e descer tudo depois: scripts/jamalia.sh subir --env $ENV_FILE"
   else
-    msg "  Depois, ligue esta máquina seguindo \"Ligar uma máquina\" no README."
+    msg "  Depois, ligue esta máquina ao painel: scripts/jamalia.sh wings --env $ENV_FILE --usuario NOME"
   fi
   msg "  O script não abre portas no roteador nem no firewall: isso fica com você."
 }
@@ -470,10 +502,14 @@ instalar() {
 
 subir() {
   exige_dona
-  compose up -d
+  so_wings || compose up -d
   if wings_instalado; then compose_wings up -d; fi
-  esperar_api
-  msg "No ar. Painel: http://localhost:$(cfg JAMALIA_WEB_PORT)"
+  if so_wings; then
+    msg "Wings no ar."
+  else
+    esperar_api
+    msg "No ar. Painel: http://localhost:$(cfg JAMALIA_WEB_PORT)"
+  fi
 }
 
 descer() {
@@ -486,13 +522,13 @@ descer() {
     # shellcheck disable=SC2086
     docker stop $ids >/dev/null
   fi
-  compose down
+  so_wings || compose down
   msg "Instalação $(instancia) fora do ar. Os dados continuam guardados."
 }
 
 estado() {
   exige_dona
-  compose ps
+  so_wings || compose ps
   if wings_instalado; then compose_wings ps; fi
   local ids=() id f=()
   mapfile -t ids < <(todos_os_jogos)
@@ -504,10 +540,145 @@ estado() {
   else
     msg "  nenhum"
   fi
-  if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$(cfg JAMALIA_API_PORT)/api/v1/health" 2>/dev/null; then
+  if so_wings; then
+    return 0
+  elif curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$(cfg JAMALIA_API_PORT)/api/v1/health" 2>/dev/null; then
     msg "API: respondendo. Painel: http://localhost:$(cfg JAMALIA_WEB_PORT)"
   else
     msg "API: fora do ar."
+  fi
+}
+
+# --- Wings: ligar a máquina ao painel (E1-02) ----------------------------------------------
+
+# Lê um campo simples do config.yml do Wings (a primeira linha "chave: valor"), sem as aspas.
+yaml_valor() {
+  awk -v k="$1" '{ sub(/^[ \t]+/, "") } index($0, k ": ") == 1 { v = substr($0, length(k) + 3); gsub(/^"|"$/, "", v); print v; exit }' "$2"
+}
+
+# Confere o config.yml contra esta instalação e o copia para a pasta do Wings, só para o dono.
+usar_config() {
+  local arq="$1" dir
+  dir="$(pasta_wings)"
+  [[ -f "$arq" ]] || erro "Não achei o arquivo $arq."
+  [[ "$(yaml_valor name "$arq")" == "$(instancia)-wings" ]] ||
+    erro "O $arq é de outra instalação, não da '$(instancia)'."
+  [[ "$(yaml_valor port "$arq")" == "$(cfg JAMALIA_WINGS_PORT)" && "$(yaml_valor bind_port "$arq")" == "$(cfg JAMALIA_WINGS_SFTP_PORT)" ]] ||
+    erro "As portas do $arq não batem com as desta instalação (Wings $(cfg JAMALIA_WINGS_PORT), SFTP $(cfg JAMALIA_WINGS_SFTP_PORT))."
+  [[ "$(yaml_valor root_directory "$arq")" == "$dir" ]] || erro "A pasta no $arq não é $dir. Cadastre a máquina com essa pasta."
+  local marca
+  marca="$(cat "$dir/$MARCA" 2>/dev/null || true)"
+  [[ -z "$marca" || "$marca" == "$(instancia)" ]] ||
+    erro "A pasta do Wings $dir é da instalação '$marca'. Nada foi alterado."
+  marcar_pasta_wings "$dir" "$marca"
+  (umask 077 && cp "$arq" "$dir/config.yml.novo")
+  mv "$dir/config.yml.novo" "$dir/config.yml"
+}
+
+# Chama a API desta instalação com a sessão em $SESSAO. Corpo da resposta em $SESSAO/resp;
+# devolve o código HTTP. Com "-" no terceiro argumento, o corpo vem da entrada (nunca por argumento).
+api() {
+  local args=(-sS -m 15 -b "$SESSAO/cookies" -c "$SESSAO/cookies" -o "$SESSAO/resp" -w '%{http_code}' -X "$1")
+  [[ $# -lt 3 ]] || args+=(-H 'content-type: application/json' --data-binary @-)
+  curl "${args[@]}" "http://127.0.0.1:$(cfg JAMALIA_API_PORT)/api/v1$2" 2>/dev/null || true
+}
+
+cadastrar_maquina() {
+  command -v jq >/dev/null 2>&1 || erro "Falta o jq. Peça para o dono da máquina rodar: sudo apt install jq"
+  [[ -n "$USUARIO" ]] || erro "Diga o usuário do dono com --usuario NOME. A senha é pedida em seguida."
+  local senha="" code
+  if [[ -t 0 ]]; then
+    read -rs -p "Senha de $USUARIO: " senha && echo
+  else
+    IFS= read -r senha || true
+  fi
+  [[ -n "$senha" ]] || erro "Faltou a senha do dono."
+  code="$(U="$USUARIO" S="$senha" jq -n '{username: env.U, password: env.S}' | api POST /auth/login -)"
+  senha=""
+  [[ "$code" == 2?? ]] || erro "Não consegui entrar no painel como $USUARIO (resposta $code). Confira usuário e senha."
+  LOGADO=1
+  code="$(N="$NOME_MAQUINA" A="$ENDERECO" H="$(instancia)-wings" WP="$(cfg JAMALIA_WINGS_PORT)" SP="$(cfg JAMALIA_WINGS_SFTP_PORT)" \
+    D="$(pasta_wings)" jq -n '{name: env.N, address: env.A, wingsHost: env.H, wingsPort: (env.WP | tonumber),
+      sftpPort: (env.SP | tonumber), dataDir: env.D}' | api POST /machines -)"
+  case "$code" in
+  201) ;;
+  409) erro "Já existe uma máquina chamada '$NOME_MAQUINA'. Use outro --nome, ou baixe o config.yml dela em Máquinas e rode: scripts/jamalia.sh wings --env $ENV_FILE --config ARQUIVO" ;;
+  *) erro "O painel recusou o cadastro (resposta $code): $(jq -r '.message // empty' "$SESSAO/resp" 2>/dev/null)" ;;
+  esac
+  MAQUINA_ID="$(jq -r .machine.id "$SESSAO/resp")"
+  (umask 077 && jq -er .wingsConfig "$SESSAO/resp" >"$SESSAO/config.yml")
+  : >"$SESSAO/resp"
+  usar_config "$SESSAO/config.yml"
+  msg "Máquina '$NOME_MAQUINA' cadastrada. O config.yml (tem o token da máquina) está em $(pasta_wings), só para o seu usuário."
+}
+
+# Na saída, com ou sem erro: encerra a sessão do dono no painel e apaga a pasta temporária.
+encerrar_sessao() {
+  if ((LOGADO)); then api POST /auth/logout >/dev/null; fi
+  rm -rf "$SESSAO"
+}
+
+esperar_maquina() {
+  local fim=$((SECONDS + ESPERA_API_S))
+  until [[ "$(api GET "/machines/$MAQUINA_ID")" == 200 && "$(jq -r .status "$SESSAO/resp")" == online ]]; do
+    ((SECONDS < fim)) || erro "O Wings subiu, mas o painel ainda não o vê. Veja os logs com: docker logs $(instancia)-wings"
+    sleep 3
+  done
+  msg "Máquina '$NOME_MAQUINA' respondendo ao painel. Já dá para criar servidores nela."
+}
+
+# Só o Wings, numa máquina sem o painel: os dados vêm do config.yml baixado do painel.
+wings_remoto() {
+  local arq="$1" remoto rede
+  [[ -f "$arq" ]] || erro "Não achei o arquivo $arq."
+  remoto="$(yaml_valor remote "$arq")"
+  rede="$(yaml_valor name "$arq")"
+  [[ "$rede" =~ ^([a-z0-9][a-z0-9-]{0,31})-wings$ && -n "$remoto" ]] || erro "O $arq não parece um config.yml do Jamalia Cloud."
+  OPC[JAMALIA_INSTANCE]="${BASH_REMATCH[1]}"
+  OPC[JAMALIA_WINGS_PORT]="$(yaml_valor port "$arq")"
+  OPC[JAMALIA_WINGS_SFTP_PORT]="$(yaml_valor bind_port "$arq")"
+  OPC[JAMALIA_WINGS_DIR]="$(yaml_valor root_directory "$arq")"
+  if ! curl -sS -m 5 -o /dev/null "$remoto" 2>/dev/null; then
+    msg "Esta máquina não alcança o painel em $remoto." >&2
+    msg "Hoje o painel só liga o Wings da mesma máquina: sem HTTPS, a API fica fechada em 127.0.0.1." >&2
+    msg "Para ligar outra máquina, o painel precisa estar publicado com HTTPS num endereço que ela alcance." >&2
+    erro "Nada foi instalado nem alterado."
+  fi
+  PORTAS=(JAMALIA_WINGS_PORT JAMALIA_WINGS_SFTP_PORT)
+  validar
+  verificar
+  gerar_env so_wings
+  gravar_registro
+  local rede_painel
+  rede_painel="$(instancia)-internal"
+  if ! docker network inspect "$rede_painel" >/dev/null 2>&1; then
+    docker network create --label io.jamalia.managed=true --label "io.jamalia.instance=$(instancia)" "$rede_painel" >/dev/null
+  fi
+  usar_config "$arq"
+  compose_wings up -d
+  msg "Wings no ar. Confira em Máquinas, no painel, se esta máquina aparece como respondendo."
+}
+
+wings() {
+  if [[ -n "$CONFIG" && ! -f "$ENV_FILE" ]]; then
+    wings_remoto "$CONFIG"
+    return
+  fi
+  exige_dona
+  validar
+  so_wings || esperar_api
+  SESSAO="$(mktemp -d)"
+  trap encerrar_sessao EXIT
+  if [[ -n "$CONFIG" ]]; then
+    usar_config "$CONFIG"
+  elif ! wings_instalado; then
+    cadastrar_maquina
+  fi
+  compose_wings up -d
+  if [[ -n "$MAQUINA_ID" ]]; then
+    esperar_maquina
+  else
+    msg "Wings no ar. Confira em Máquinas, no painel, se a máquina aparece como respondendo."
   fi
 }
 
@@ -557,7 +728,7 @@ desinstalar() {
   jogos="$(todos_os_jogos)"
   # shellcheck disable=SC2086
   [[ -z "$jogos" ]] || docker rm -f $jogos >/dev/null
-  compose down --remove-orphans
+  so_wings || compose down --remove-orphans
   remover_ids network network ls
   remover_ids image image ls
   if ((APAGAR_DADOS)); then
@@ -576,7 +747,7 @@ desinstalar() {
     msg "Instalação $inst removida, com o banco e o .env$([[ -d "$dir" ]] || printf ' e a pasta do Wings')."
   else
     msg "Instalação $inst removida. Ficaram guardados:"
-    msg "  - o banco, no volume $inst-postgres-data"
+    so_wings || msg "  - o banco, no volume $inst-postgres-data"
     msg "  - a pasta do Wings, com os mundos salvos: $dir"
     msg "  - as senhas e chaves: $ENV_FILE"
     msg "Para apagar também os dados: scripts/jamalia.sh desinstalar --env $ENV_FILE --apagar-dados"
@@ -608,6 +779,10 @@ while [[ $# -gt 0 ]]; do
   --porta-sftp) OPC[JAMALIA_WINGS_SFTP_PORT]="$2" ;;
   --pasta-wings) OPC[JAMALIA_WINGS_DIR]="$(caminho_absoluto "$2")" ;;
   --confirmar) CONFIRMAR="$2" ;;
+  --usuario) USUARIO="$2" ;;
+  --nome) NOME_MAQUINA="$2" ;;
+  --endereco) ENDERECO="$2" ;;
+  --config) CONFIG="$(caminho_absoluto "$2")" ;;
   *) erro "Opção desconhecida: $1 (veja scripts/jamalia.sh --help)" ;;
   esac
   shift 2
@@ -619,6 +794,7 @@ instalar) instalar ;;
 subir) subir ;;
 descer) descer ;;
 estado) estado ;;
+wings) wings ;;
 desinstalar) desinstalar ;;
 -h | --help | "") uso ;;
 *) erro "Comando desconhecido: $COMANDO (veja scripts/jamalia.sh --help)" ;;
