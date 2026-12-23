@@ -667,6 +667,75 @@ roda FAKE_IDS="api-z" FAKE_PASTA="$RAIZ" FAKE_VOLUMES="vol-z" FAKE_ENVFILE="$ENV
 espera "desinstalar --apagar-dados por um link para o .env: apaga o link e o .env real, com as senhas" \
   bash -c "test $RC -eq 0 && test ! -e '$TMP/r9z-link.env' && test ! -L '$TMP/r9z-link.env' && test ! -e '$ENVZ'"
 
+echo "Revisor rodada 9: Wings com outro .env na mesma pasta"
+ENVD="$TMP/r9d.env"
+REGD="$TMP/home/.local/state/jamalia/instalacoes/teste-r9d"
+roda -- instalar --env "$ENVD" --prefixo teste-r9d --porta-web 18730 --porta-api 18731 --porta-banco 15730 --porta-wings 18732 --porta-sftp 12730 --pasta-wings "$TMP/wings-r9d"
+espera "instala a dona do teste-r9d" test "$RC" -eq 0
+config_wings teste-r9d 18732 12730 "$TMP/wings-r9d" >"$TMP/config-r9d.yml"
+ENVDO="$TMP/r9d-outro.env"
+sed -E 's/^(JAMALIA_(DB_PASSWORD|SETUP_TOKEN|SECRET_KEY))=.*/\1=outra-chave/' "$ENVD" >"$ENVDO"
+rm -f "$REGD"
+PAINELD=(FAKE_IDS="api-d" FAKE_PASTA="$RAIZ" FAKE_VOLUMES="vol-d" FAKE_ENVFILE="$ENVD")
+roda "${PAINELD[@]}" -- wings --env "$ENVDO" --config "$TMP/config-r9d.yml"
+espera "wings com outro .env na mesma pasta: recusa, não sobe nada, não grava config.yml nem registro" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$TMP/wings-r9d/config.yml' && test ! -e '$REGD' && grep -q 'não é a dona' '$TMP/saida'"
+roda "${PAINELD[@]}" -- wings --env "$ENVD" --config "$TMP/config-r9d.yml"
+espera "wings com o .env original: sobe o Wings e grava a dona" \
+  bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG' && grep -qx 'env=$ENVD' '$REGD'"
+roda "${PAINELD[@]}" -- wings --env "$ENVDO" --config "$TMP/config-r9d.yml"
+espera "wings com outro .env, depois do registro: continua recusado" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
+
+ENVE="$TMP/r9e.env"
+REGE="$TMP/home/.local/state/jamalia/instalacoes/teste-r9e"
+config_wings teste-r9e 18735 12735 "$TMP/wings-r9e" >"$TMP/config-r9e.yml"
+roda FAKE_REMOTO_OK=1 -- wings --env "$ENVE" --config "$TMP/config-r9e.yml"
+espera "só o Wings: instala a dona do teste-r9e" bash -c "test $RC -eq 0 && grep -qx 'env=$ENVE' '$REGE'"
+# Cópia exata com outro nome, na mesma pasta; a instalação é de antes do registro e o Wings está
+# ligado, subido desta pasta com o .env original.
+ENVEO="$TMP/r9e-outro.env"
+cp "$ENVE" "$ENVEO"
+rm -f "$REGE"
+WINGSE=(FAKE_IDS="wings-e" FAKE_PASTA="$RAIZ" FAKE_ENVFILE="$ENVE")
+roda "${WINGSE[@]}" -- estado --env "$ENVEO"
+espera "só o Wings: estado com outro .env na mesma pasta recusa e não grava registro" \
+  bash -c "test $RC -ne 0 && test ! -e '$REGE' && grep -q 'não é a dona' '$TMP/saida'"
+roda "${WINGSE[@]}" -- subir --env "$ENVEO"
+espera "só o Wings: subir com outro .env recusa e não sobe nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$REGE'"
+roda "${WINGSE[@]}" -- descer --env "$ENVEO"
+espera "só o Wings: descer com outro .env recusa e não para nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' down' '$LOG' && ! grep -q '^docker stop' '$LOG' && test ! -e '$REGE'"
+roda "${WINGSE[@]}" -- wings --env "$ENVEO" --config "$TMP/config-r9e.yml"
+espera "só o Wings: wings com outro .env recusa e não sobe nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$REGE'"
+roda "${WINGSE[@]}" -- desinstalar --env "$ENVEO" --apagar-dados --confirmar teste-r9e
+espera "só o Wings: desinstalar --apagar-dados com outro .env recusa e não apaga nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' down' '$LOG' && test -d '$TMP/wings-r9e' && test -f '$ENVE' && test ! -e '$REGE'"
+roda "${WINGSE[@]}" FAKE_REMOTO_OK=1 -- wings --env "$TMP/r9e-novo.env" --config "$TMP/config-r9e.yml"
+espera "só o Wings: config.yml com um .env novo na mesma pasta recusa e não cria o .env" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$TMP/r9e-novo.env' && test ! -e '$REGE'"
+roda "${WINGSE[@]}" -- estado --env "$ENVE"
+espera "só o Wings: o .env original continua dono e grava o registro" \
+  bash -c "test $RC -eq 0 && grep -qx 'env=$ENVE' '$REGE'"
+ln -s "$ENVE" "$TMP/r9e-link.env"
+ln -s "$ENVEO" "$TMP/r9e-link-outro.env"
+roda "${WINGSE[@]}" -- estado --env "$TMP/r9e-link.env"
+espera "só o Wings: link para o .env original vale" test "$RC" -eq 0
+roda "${WINGSE[@]}" -- estado --env "$TMP/r9e-link-outro.env"
+espera "só o Wings: link para o outro .env é recusado" bash -c "test $RC -ne 0 && grep -q 'não é a dona' '$TMP/saida'"
+roda "${WINGSE[@]}" -- descer --env "$ENVE"
+espera "só o Wings: o original desce" bash -c "test $RC -eq 0 && grep -q 'wings.yml down' '$LOG'"
+roda FAKE_IDS= FAKE_PASTA= -- subir --env "$ENVE"
+espera "só o Wings: o original sobe de novo" bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG'"
+roda FAKE_IDS= FAKE_PASTA= -- subir --env "$ENVEO"
+espera "só o Wings: com o Wings descido, o outro .env continua recusado" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG'"
+roda "${WINGSE[@]}" -- desinstalar --env "$ENVE" --apagar-dados --confirmar teste-r9e
+espera "só o Wings: o original desinstala com --apagar-dados" \
+  bash -c "test $RC -eq 0 && test ! -e '$TMP/wings-r9e' && test ! -e '$ENVE' && test ! -e '$REGE'"
+
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"
 espera "em nenhum teste rodou sudo, prune ou docker system" test ! -e "$TMP/proibido"
