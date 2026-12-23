@@ -498,6 +498,42 @@ roda FAKE_IDS= FAKE_VOLUMES=vol-s -- subir --env "$ENVSC"
 espera "item 2: depois do registro, a cópia do .env em outro arquivo continua recusada" \
   bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
 
+echo "Revisor rodada 8: Wings sem o registro da dona"
+ENVT="$TMP/r8t.env"
+REGT="$TMP/home/.local/state/jamalia/instalacoes/teste-t"
+roda -- instalar --env "$ENVT" --prefixo teste-t --porta-web 18620 --porta-api 18621 --porta-banco 15620 --porta-wings 18622 --porta-sftp 12620 --pasta-wings "$TMP/wings-t"
+config_wings teste-t 18622 12620 "$TMP/wings-t" >"$TMP/config-r8t.yml"
+ENVTC="$TMP/r8t-copia.env"
+cp "$ENVT" "$ENVTC"
+rm -f "$REGT"
+roda FAKE_IDS=jogo-t FAKE_PASTA= FAKE_VOLUMES=vol-t -- wings --env "$ENVTC" --config "$TMP/config-r8t.yml"
+espera "item 1: wings de outra cópia, só com o jogo parado e o banco: recusa, explica e não sobe nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$TMP/wings-t/config.yml' && grep -q 'Não dá para saber de que pasta' '$TMP/saida'"
+ENVU="$TMP/r8u.env"
+REGU="$TMP/home/.local/state/jamalia/instalacoes/teste-u"
+config_wings teste-u 18625 12625 "$TMP/wings-u" >"$TMP/config-r8u.yml"
+roda FAKE_REMOTO_OK=1 -- wings --env "$ENVU" --config "$TMP/config-r8u.yml"
+ENVUC="$TMP/r8u-copia.env"
+cp "$ENVU" "$ENVUC"
+rm -f "$REGU"
+roda FAKE_IDS=jogo-u FAKE_PASTA= -- subir --env "$ENVUC"
+espera "item 1, só o Wings: subir de outra cópia, só com o jogo parado: recusa e não sobe nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'Não dá para saber de que pasta' '$TMP/saida'"
+espera "item 1, só o Wings: a recusa mostra o comando do Wings para provar a pasta" \
+  tem "$TMP/saida" "docker compose -p teste-u-wings --env-file $ENVUC -f docker-compose.wings.yml up -d"
+roda FAKE_IDS=jogo-u FAKE_PASTA= -- descer --env "$ENVUC"
+espera "item 1, só o Wings: descer de outra cópia, só com o jogo parado: recusa e não para nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' down' '$LOG' && ! grep -q '^docker stop' '$LOG' && test ! -e '$REGU'"
+roda FAKE_IDS=wings-u FAKE_PASTA="$RAIZ" -- descer --env "$ENVU"
+espera "item 2, só o Wings: a dona desce o Wings de antes do registro e grava a dona" \
+  bash -c "test $RC -eq 0 && grep -q 'wings.yml down' '$LOG' && grep -qx 'env=$ENVU' '$REGU'"
+roda FAKE_IDS=jogo-u FAKE_PASTA= -- subir --env "$ENVU"
+espera "item 2, só o Wings: com o Wings descido e o jogo parado, a dona ainda sobe" \
+  bash -c "test $RC -eq 0 && grep -q 'wings.yml up -d' '$LOG'"
+roda FAKE_IDS=jogo-u FAKE_PASTA= -- subir --env "$ENVUC"
+espera "item 2, só o Wings: depois do registro, a cópia do .env continua recusada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
+
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"
 espera "em nenhum teste rodou sudo, prune ou docker system" test ! -e "$TMP/proibido"

@@ -250,7 +250,8 @@ origem_incerta() {
     [[ -n "$(ids_do_jamalia ps -a 2>/dev/null)$(ids_do_jamalia volume ls 2>/dev/null)" ]]
 }
 texto_origem_incerta() {
-  local o="o painel" c="docker compose -p $(instancia) --env-file $ENV_FILE up -d"
+  local o="o painel" c
+  c="docker compose -p $(instancia) --env-file $ENV_FILE up -d"
   if so_wings; then
     o="o Wings"
     c="docker compose -p $(instancia)-wings --env-file $ENV_FILE -f docker-compose.wings.yml up -d"
