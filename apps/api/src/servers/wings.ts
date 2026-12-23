@@ -75,12 +75,14 @@ export function wingsServerConfig(server: ServerRow, config: Config) {
         mappings: { [ip]: [server.port] },
       },
       // Limite de memória (G-05), sem swap; o Wings soma uma pequena folga.
+      // CPU em % de um núcleo vira cota do Docker. O disco o Docker não limita: o Wings soma o
+      // tamanho da pasta e, passado o limite, desliga o servidor e recusa ligar e gravar pelo painel.
       build: {
         memory_limit: server.memoryMb,
         swap: 0,
         io_weight: 500,
-        cpu_limit: 0,
-        disk_space: 0,
+        cpu_limit: config.gameCpuPercent,
+        disk_space: config.gameDiskMb,
         threads: "",
         oom_killer: true,
       },

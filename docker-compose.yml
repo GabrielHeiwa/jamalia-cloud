@@ -47,6 +47,9 @@ services:
       SETUP_TOKEN: ${JAMALIA_SETUP_TOKEN:?defina JAMALIA_SETUP_TOKEN no arquivo .env}
       COOKIE_SECURE: ${JAMALIA_COOKIE_SECURE:-true}
       LOG_LEVEL: ${JAMALIA_LOG_LEVEL:-info}
+      # Limites de cada container de jogo: CPU em % de um núcleo e disco em MiB. 0 = sem limite (padrão).
+      GAME_CPU_PERCENT: ${JAMALIA_GAME_CPU_PERCENT:-0}
+      GAME_DISK_MB: ${JAMALIA_GAME_DISK_MB:-0}
       SECRET_KEY: ${JAMALIA_SECRET_KEY:-}
       # O que vai no config.yml das máquinas: como o Wings acha o painel e a rede dos jogos.
       WINGS_PANEL_URL: http://${JAMALIA_INSTANCE:-jamalia}-api:3000
