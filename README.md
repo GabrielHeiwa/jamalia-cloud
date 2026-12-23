@@ -37,6 +37,7 @@ Numa máquina Linux (ou Ubuntu no WSL) com Docker e Docker Compose v2, na pasta 
 
 - **Prefixo e portas:** `scripts/jamalia.sh instalar --prefixo teste --porta-web 18120 --porta-api 18130 --porta-banco 15440 --porta-wings 18140 --porta-sftp 12022 --env .env.teste` cria uma segunda instalação ao lado da primeira. Use o mesmo `--env` nos outros comandos. Veja todas as opções com `scripts/jamalia.sh --help`.
 - **O que o script toca:** só o que leva as duas labels desta instalação (`io.jamalia.managed=true` e `io.jamalia.instance=<prefixo>`). Ele nunca roda `prune` e não mexe em outros projetos.
+- **Dona da instalação:** o `instalar` grava qual pasta do repositório e qual `.env` são donos do prefixo, em `~/.local/state/jamalia/instalacoes/<prefixo>`. Outra cópia não instala com esse prefixo, nem com uma cópia do `.env`. Se sobrou o banco ou um servidor de jogo de uma instalação sem esse registro e sem o painel no ar, o script não adivinha de que pasta ela é: para e mostra o comando para subir o painel uma vez pela pasta certa.
 - **Rede:** o script não abre portas no roteador nem no firewall. Isso fica com você.
 - **sudo:** o script não usa. Quando falta algo que pede sudo (por exemplo, acesso ao Docker), ele para e mostra o comando para o dono da máquina rodar.
 
