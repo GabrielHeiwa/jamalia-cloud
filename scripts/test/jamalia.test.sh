@@ -465,6 +465,57 @@ espera "com registro, mas o painel recriado à mão com o outro .env: a dona é 
 roda FAKE_IDS="api-v" FAKE_PASTA="$RAIZ" FAKE_ENVFILE="$ENVW" -- verificar --env "$ENVW"
 espera "com registro, mas o painel recriado à mão com o outro .env: o outro .env também não assume" test "$RC" -ne 0
 
+echo "Revisor rodada 9: estado, descer, subir e desinstalar com outro .env na mesma pasta"
+ENVX="$TMP/r9w.env"
+REGW="$TMP/home/.local/state/jamalia/instalacoes/teste-r9b"
+roda -- instalar --env "$ENVX" --prefixo teste-r9b --porta-web 18710 --porta-api 18711 --porta-banco 15710 --porta-wings 18712 --porta-sftp 12710 --pasta-wings "$TMP/wings-r9b"
+espera "instala a dona do teste-r9b" test "$RC" -eq 0
+# Mesmo prefixo, mesma pasta, chaves diferentes; instalação de antes do registro, com o painel
+# no ar subido desta pasta com o .env original.
+ENVY="$TMP/r9w-outro.env"
+sed -E 's/^(JAMALIA_(DB_PASSWORD|SETUP_TOKEN|SECRET_KEY))=.*/\1=outra-chave/' "$ENVX" >"$ENVY"
+rm -f "$REGW"
+PAINELW=(FAKE_IDS="api-w" FAKE_PASTA="$RAIZ" FAKE_VOLUMES="vol-w" FAKE_ENVFILE="$ENVX")
+roda "${PAINELW[@]}" -- estado --env "$ENVY"
+espera "outro .env na mesma pasta: estado recusa e não lista nada" \
+  bash -c "test $RC -ne 0 && ! grep -qE 'docker-compose(\.wings)?\.yml ps' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
+roda "${PAINELW[@]}" -- subir --env "$ENVY"
+espera "outro .env na mesma pasta: subir recusa e não sobe nada" bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG'"
+roda "${PAINELW[@]}" -- descer --env "$ENVY"
+espera "outro .env na mesma pasta: descer recusa e não para nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' down' '$LOG' && ! grep -q '^docker stop' '$LOG'"
+roda "${PAINELW[@]}" -- desinstalar --env "$ENVY" --apagar-dados --confirmar teste-r9b
+espera "outro .env na mesma pasta: desinstalar --apagar-dados recusa e não remove o volume do banco" \
+  bash -c "test $RC -ne 0 && ! grep -qE ' down| rm ' '$LOG' && test -f '$ENVY' && test -f '$ENVX'"
+espera "outro .env na mesma pasta: nenhuma recusa grava o arquivo errado como dona" test ! -e "$REGW"
+roda FAKE_IDS="api-w" FAKE_PASTA="$RAIZ" FAKE_ENVFILE="" -- estado --env "$ENVX"
+espera "painel subido sem --env-file: estado recusa até com o original e não grava registro" \
+  bash -c "test $RC -ne 0 && grep -q 'nem com que .env ela foi subida' '$TMP/saida' && test ! -e '$REGW'"
+roda "${PAINELW[@]}" -- estado --env "$ENVX"
+espera "o original: estado funciona e grava a si mesmo como dona" \
+  bash -c "test $RC -eq 0 && grep -q 'docker-compose.yml ps' '$LOG' && grep -qx 'env=$ENVX' '$REGW'"
+roda "${PAINELW[@]}" -- estado --env "$ENVY"
+espera "depois do registro, o outro .env continua recusado no estado" bash -c "test $RC -ne 0 && ! grep -q 'docker-compose.yml ps' '$LOG'"
+roda "${PAINELW[@]}" -- descer --env "$ENVX"
+espera "o original: descer funciona" bash -c "test $RC -eq 0 && grep -q 'docker-compose.yml down' '$LOG'"
+DESCIDA=(FAKE_IDS= FAKE_PASTA= FAKE_VOLUMES=vol-w)
+roda "${DESCIDA[@]}" -- subir --env "$ENVY"
+espera "instalação descida: o outro .env não sobe" bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG'"
+roda "${DESCIDA[@]}" -- subir --env "$ENVX"
+espera "o original: subir funciona com a instalação descida" bash -c "test $RC -eq 0 && grep -q 'docker-compose.yml up -d' '$LOG'"
+roda "${DESCIDA[@]}" -- desinstalar --env "$ENVY" --apagar-dados --confirmar teste-r9b
+espera "instalação descida: o outro .env não desinstala nem remove o volume" \
+  bash -c "test $RC -ne 0 && ! grep -qE ' down| rm ' '$LOG' && test -f '$ENVX'"
+roda "${PAINELW[@]}" -- desinstalar --env "$ENVX" --apagar-dados --confirmar teste-r9b
+espera "o original: desinstalar --apagar-dados remove o volume do banco, o .env e o registro" \
+  bash -c "test $RC -eq 0 && grep -q 'volume rm vol-w' '$LOG' && test ! -e '$ENVX' && test ! -e '$REGW'"
+ENVZ="$TMP/r9z.env"
+roda -- instalar --env "$ENVZ" --prefixo teste-r9c --porta-web 18720 --porta-api 18721 --porta-banco 15720 --porta-wings 18722 --porta-sftp 12720 --pasta-wings "$TMP/wings-r9c"
+ln -s r9z.env "$TMP/r9z-link.env"
+roda FAKE_IDS="api-z" FAKE_PASTA="$RAIZ" FAKE_VOLUMES="vol-z" FAKE_ENVFILE="$ENVZ" -- desinstalar --env "$TMP/r9z-link.env" --apagar-dados --confirmar teste-r9c
+espera "desinstalar --apagar-dados por um link para o .env: apaga o link e o .env real, com as senhas" \
+  bash -c "test $RC -eq 0 && test ! -e '$TMP/r9z-link.env' && test ! -L '$TMP/r9z-link.env' && test ! -e '$ENVZ'"
+
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"
 espera "em nenhum teste rodou sudo, prune ou docker system" test ! -e "$TMP/proibido"

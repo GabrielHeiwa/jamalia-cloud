@@ -571,7 +571,8 @@ desinstalar() {
         msg "Para terminar, o dono da máquina roda: sudo rm -rf -- '$dir'"
       fi
     fi
-    rm -f -- "$ENV_FILE" "$(registro)"
+    # Por um link para o .env, apaga o link e o arquivo real (com as senhas), não só o link.
+    rm -f -- "$ENV_FILE" "$(canonico "$ENV_FILE")" "$(registro)"
     msg "Instalação $inst removida, com o banco e o .env$([[ -d "$dir" ]] || printf ' e a pasta do Wings')."
   else
     msg "Instalação $inst removida. Ficaram guardados:"
