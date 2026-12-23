@@ -13,7 +13,7 @@ BIN="$TMP/bin"
 LOG="$TMP/chamadas.log"
 mkdir -p "$BIN"
 
-for t in bash awk sed od tr head tail df stat id mktemp chmod mv cp mkdir rm cat grep dirname sleep cut; do
+for t in bash awk sed od tr head tail df stat id mktemp chmod mv cp mkdir rm cat grep dirname sleep cut readlink; do
   ln -s "$(command -v "$t")" "$BIN/$t"
 done
 falso() {
@@ -26,7 +26,8 @@ case "$1 ${2:-}" in
   "info "*) [[ -z "${FAKE_DOCKER_INFO_ERRO:-}" ]] || { echo "$FAKE_DOCKER_INFO_ERRO" >&2; exit 1; }; echo 27.5.1 ;;
   "compose version") [[ -z "${FAKE_SEM_COMPOSE:-}" ]] || exit 1; echo "Docker Compose version v2.30.0" ;;
   "ps "* | "volume ls" | "network ls" | "image ls")
-    if [[ "$*" == *working_dir* ]]; then printf "%s" "${FAKE_PASTA:-}"
+    if [[ "$*" == *environment_file* ]]; then printf "%s" "${FAKE_PASTA:-}" | awk -v e="${FAKE_ENVFILE:-}" "{ print \$0 \"|\" e }"
+    elif [[ "$*" == *working_dir* ]]; then printf "%s" "${FAKE_PASTA:-}"
     elif [[ " $* " == *" -q "* && "$1" == volume && -n "${FAKE_VOLUMES+x}" ]]; then printf "%s" "$FAKE_VOLUMES"
     elif [[ " $* " == *" -q "* ]]; then printf "%s" "${FAKE_IDS:-}"; else printf "%s" "${FAKE_PORTS:-}"; fi ;;
 esac'
@@ -51,10 +52,17 @@ tem() { grep -qF -- "$2" "$1"; }
 nao_tem() { ! grep -qF -- "$2" "$1"; }
 
 # roda [VAR=valor ...] -- argumentos do script. Saída em $TMP/saida, código em $RC.
+# Os containers simulados (FAKE_PASTA) foram subidos com o mesmo --env do comando, como o script
+# faz, a não ser que o teste diga outro arquivo em FAKE_ENVFILE.
 roda() {
-  local vars=()
+  local vars=() a env_cmd="$RAIZ/.env" anterior=""
   while [[ "$1" != -- ]]; do vars+=("$1") && shift; done
   shift
+  for a in "$@"; do
+    [[ "$anterior" != --env ]] || env_cmd="$a"
+    anterior="$a"
+  done
+  [[ " ${vars[*]} " == *" FAKE_ENVFILE="* ]] || vars+=("FAKE_ENVFILE=$env_cmd")
   : >"$LOG"
   RC=0
   env -i PATH="$BIN" HOME="$TMP/home" USER=teste FAKE_LOG="$LOG" FAKE_PROIBIDO="$TMP/proibido" JAMALIA_MEMINFO="$TMP/meminfo" \
@@ -197,6 +205,81 @@ espera "com o registro gravado, a cópia do .env em outro arquivo continua recus
 roda FAKE_IDS="" FAKE_VOLUMES="vol-r" -- verificar --env "$ENVR"
 espera "com o registro gravado, a dona passa no verificar só com o volume" test "$RC" -eq 0
 espera "item 4: o script tem permissão de execução (o README chama scripts/jamalia.sh direto)" test -x "$SCRIPT"
+
+echo "Revisor rodada 9: mesma pasta, outro .env com o mesmo prefixo"
+ENVV="$TMP/r9.env"
+REGV="$TMP/home/.local/state/jamalia/instalacoes/teste-r9a"
+roda -- instalar --env "$ENVV" --prefixo teste-r9a --porta-web 18700 --porta-api 18701 --porta-banco 15700 --porta-wings 18702 --porta-sftp 12700 --pasta-wings "$TMP/wings-v"
+espera "instala a dona do teste-r9a" test "$RC" -eq 0
+# Outro arquivo na mesma pasta, com o mesmo prefixo e chaves diferentes; a instalação é de antes
+# do registro e o painel está ligado, subido desta pasta com o .env original.
+ENVW="$TMP/r9-outro.env"
+sed -E 's/^(JAMALIA_(DB_PASSWORD|SETUP_TOKEN|SECRET_KEY))=.*/\1=outra-chave/' "$ENVV" >"$ENVW"
+rm -f "$REGV"
+PAINEL=(FAKE_IDS="api-v" FAKE_PASTA="$RAIZ" FAKE_VOLUMES="vol-v" FAKE_ENVFILE="$ENVV")
+roda "${PAINEL[@]}" -- verificar --env "$ENVW"
+espera "outro .env na mesma pasta: o verificar recusa" bash -c "test $RC -ne 0 && grep -q \"O prefixo 'teste-r9a' do $ENVW já é de outra instalação\" '$TMP/saida'"
+espera "outro .env na mesma pasta: o verificar não grava registro" test ! -e "$REGV"
+roda "${PAINEL[@]}" -- instalar --env "$ENVW"
+espera "outro .env na mesma pasta: o instalar não sobe nada nem grava registro" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$REGV'"
+roda "${PAINEL[@]}" -- verificar --env "$ENVV"
+espera "o .env original continua passando no verificar" test "$RC" -eq 0
+VOLTA="$PWD"
+cd "$TMP"
+roda "${PAINEL[@]}" -- verificar --env r9-outro.env
+cd "$VOLTA"
+espera "outro .env por caminho relativo: recusado" test "$RC" -ne 0
+ln -s r9-outro.env "$TMP/r9-link-outro.env"
+roda "${PAINEL[@]}" -- verificar --env "$TMP/r9-link-outro.env"
+espera "link para o outro .env: recusado" test "$RC" -ne 0
+cp "$ENVV" "$TMP/r9-copia.env"
+roda "${PAINEL[@]}" -- verificar --env "$TMP/r9-copia.env"
+espera "cópia exata do .env original com outro nome: recusada" test "$RC" -ne 0
+ln "$ENVV" "$TMP/r9-hard.env"
+roda "${PAINEL[@]}" -- verificar --env "$TMP/r9-hard.env"
+espera "link físico (hardlink) com outro nome: recusado" test "$RC" -ne 0
+ln -s r9.env "$TMP/r9-link.env"
+roda "${PAINEL[@]}" -- verificar --env "$TMP/r9-link.env"
+espera "link para o próprio .env original: é o mesmo arquivo e passa" test "$RC" -eq 0
+mkdir -p "$TMP/sub"
+roda FAKE_IDS="api-v" FAKE_PASTA="$RAIZ" FAKE_ENVFILE="$TMP/sub/../r9.env" -- verificar --env "$TMP/./r9.env"
+espera "o mesmo .env escrito de outro jeito (./ e ..) passa" test "$RC" -eq 0
+roda FAKE_IDS="api-v" FAKE_PASTA="$RAIZ" FAKE_ENVFILE="$TMP/sub/../r9-outro.env" -- verificar --env "$ENVV"
+espera "o painel subido com o outro .env (escrito com ..): o original não assume" test "$RC" -ne 0
+roda FAKE_IDS="api-v" FAKE_PASTA="$RAIZ" FAKE_ENVFILE="" -- verificar --env "$ENVW"
+espera "painel subido sem --env-file: origem incerta, recusado" \
+  bash -c "test $RC -ne 0 && grep -q 'nem com que .env ela foi subida' '$TMP/saida'"
+roda FAKE_IDS="api-v" FAKE_PASTA="$RAIZ" FAKE_ENVFILE="" -- instalar --env "$ENVV"
+espera "painel subido sem --env-file: nem o original adivinha (não sobe nem grava registro)" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$REGV'"
+roda FAKE_IDS="api-v" FAKE_PASTA="$RAIZ" FAKE_ENVFILE="$ENVV,$ENVW" -- verificar --env "$ENVW"
+espera "painel subido com vários .env: recusado" test "$RC" -ne 0
+roda FAKE_IDS="api-v" FAKE_PASTA="$(printf '%s\n%s' "$RAIZ" "$RAIZ")" FAKE_ENVFILE="$ENVV" -- verificar --env "$ENVV"
+espera "vários containers do painel com o .env original: passa" test "$RC" -eq 0
+ln -s "$RAIZ" "$TMP/repo-link"
+roda FAKE_IDS="api-v" FAKE_PASTA="$TMP/repo-link" FAKE_ENVFILE="$ENVV" -- verificar --env "$ENVV"
+espera "painel subido por um link para esta mesma pasta: passa" test "$RC" -eq 0
+roda FAKE_IDS="api-v" FAKE_PASTA="$TMP/repo-link" FAKE_ENVFILE="$ENVV" -- verificar --env "$ENVW"
+espera "link para esta pasta com o outro .env: recusado" test "$RC" -ne 0
+roda "${PAINEL[@]}" XDG_STATE_HOME="$TMP/outro-estado" -- instalar --env "$ENVW"
+espera "outro lugar para o registro (XDG_STATE_HOME) não ajuda o outro .env" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$TMP/outro-estado/jamalia/instalacoes/teste-r9a'"
+roda "${PAINEL[@]}" -- instalar --env "$ENVV"
+espera "o original instala de novo e grava a si mesmo como dona" \
+  bash -c "test $RC -eq 0 && grep -qx 'env=$ENVV' '$REGV'"
+roda "${PAINEL[@]}" -- instalar --env "$TMP/r9-link.env"
+espera "com registro: o link para o próprio .env continua sendo a dona" \
+  bash -c "test $RC -eq 0 && grep -qx 'env=$ENVV' '$REGV'"
+roda "${PAINEL[@]}" -- instalar --env "$TMP/r9-link.env" --porta-web 18709
+espera "instalar por link mudando uma porta: grava no .env original, o link continua link e a dona não muda" \
+  bash -c "test $RC -eq 0 && test -L '$TMP/r9-link.env' && grep -qx JAMALIA_WEB_PORT=18709 '$ENVV' && grep -qx 'env=$ENVV' '$REGV'"
+roda "${PAINEL[@]}" -- instalar --env "$ENVW"
+espera "com registro: o outro .env continua recusado" bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG'"
+roda FAKE_IDS="api-v" FAKE_PASTA="$RAIZ" FAKE_ENVFILE="$ENVW" -- verificar --env "$ENVV"
+espera "com registro, mas o painel recriado à mão com o outro .env: a dona é avisada e nada é feito" test "$RC" -ne 0
+roda FAKE_IDS="api-v" FAKE_PASTA="$RAIZ" FAKE_ENVFILE="$ENVW" -- verificar --env "$ENVW"
+espera "com registro, mas o painel recriado à mão com o outro .env: o outro .env também não assume" test "$RC" -ne 0
 
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"

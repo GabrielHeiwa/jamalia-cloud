@@ -69,13 +69,15 @@ env_get() {
 }
 
 env_set() {
-  local tmp
-  tmp="$(mktemp "$ENV_FILE.XXXXXX")"
+  local tmp alvo
+  # Grava no arquivo real: um --env que é link para o .env continua link, e não vira uma cópia.
+  alvo="$(readlink -f -- "$ENV_FILE" 2>/dev/null)" || alvo="$ENV_FILE"
+  tmp="$(mktemp "$alvo.XXXXXX")"
   # O valor vai por variável de ambiente, não por argumento: não aparece na lista de processos.
   K="$1" V="$2" awk 'index($0, ENVIRON["K"] "=") == 1 { if (!feito) print ENVIRON["K"] "=" ENVIRON["V"]; feito = 1; next }
     { print } END { if (!feito) print ENVIRON["K"] "=" ENVIRON["V"] }' "$ENV_FILE" >"$tmp"
   chmod 600 "$tmp"
-  mv "$tmp" "$ENV_FILE"
+  mv "$tmp" "$alvo"
 }
 
 # Valor de uma configuração: opção da linha de comando, depois .env, depois o padrão.
@@ -115,39 +117,43 @@ ids_do_jamalia() {
 # repositório e dos containers, então vale mesmo com a instalação descida (sem containers).
 REGISTROS="${XDG_STATE_HOME:-$HOME/.local/state}/jamalia/instalacoes"
 registro() { printf '%s/%s' "$REGISTROS" "$(instancia)"; }
-esta_copia() {
-  local d
-  d="$(cd "$(dirname "$ENV_FILE")" 2>/dev/null && pwd -P)" || d="$(dirname "$ENV_FILE")"
-  printf 'env=%s/%s\nraiz=%s\n' "$d" "${ENV_FILE##*/}" "$(cd "$RAIZ" && pwd -P)"
-}
+# Caminho real de um arquivo ou pasta: sem "./", "..", nem links. Um link para o mesmo arquivo
+# conta como o mesmo arquivo; outro nome, uma cópia ou um link para outro arquivo, não.
+canonico() { readlink -f -- "$1" 2>/dev/null || true; }
+esta_copia() { printf 'env=%s\nraiz=%s\n' "$(canonico "$ENV_FILE")" "$(canonico "$RAIZ")"; }
 gravar_registro() {
   (umask 077 && mkdir -p "$REGISTROS" && esta_copia >"$(registro)")
 }
 
-# Pastas de onde o Compose subiu os containers desta instalação (label com a pasta de origem).
-# Os servidores de jogo não vêm do Compose e não têm essa label: não provam nada, nem a favor
+# Pasta e .env com que o Compose subiu cada container desta instalação, uma linha "pasta|.env"
+# por container (labels com.docker.compose.project.working_dir e .environment_file). O .env vem
+# como foi passado ao Compose, vazio se ele subiu sem --env-file, e com vírgulas se foram vários.
+# Os servidores de jogo não vêm do Compose e não têm essas labels: não provam nada, nem a favor
 # nem contra.
 pastas_de_origem() {
-  local f=() p
+  local f=() l
   mapfile -t f < <(filtro)
-  while IFS= read -r p || [[ -n "$p" ]]; do
-    [[ -z "$p" ]] || printf '%s\n' "$p"
-  done < <(docker ps -a "${f[@]}" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    [[ -z "${l%%|*}" ]] || printf '%s\n' "$l"
+  done < <(docker ps -a "${f[@]}" --format '{{.Label "com.docker.compose.project.working_dir"}}|{{.Label "com.docker.compose.project.environment_file"}}' 2>/dev/null)
 }
+
+# O container foi subido desta pasta com exatamente este .env (um só, o mesmo arquivo)?
+subido_daqui() { [[ "$(canonico "$1")" == "$(canonico "$RAIZ")" && -n "$2" && "$2" != *,* && "$(canonico "$2")" == "$(canonico "$ENV_FILE")" ]]; }
 
 # A instalação com este prefixo é desta cópia (este .env e esta pasta)? Só com prova positiva:
 # - o .env já tem a senha do banco (o .env.example copiado à mão vem sem ela);
-# - nenhum container do Compose desta instalação foi subido de outra pasta;
+# - todo container do Compose desta instalação foi subido desta pasta e com este mesmo .env
+#   (outro arquivo na mesma pasta, com o mesmo prefixo, não serve);
 # - o registro do prefixo aponta para este .env e esta pasta. Sem registro (instalação feita
-#   antes dele), vale como prova um container do Compose subido desta pasta.
+#   antes dele), vale como prova um container do Compose subido desta pasta com este .env.
 # Sem registro e sem container do Compose, só é desta pasta quando não existe nada com as duas
 # labels (instalação nova). Se sobrou um volume ou um servidor de jogo, a origem é incerta: não é.
 instalacao_desta_pasta() {
   [[ -n "$(env_get JAMALIA_DB_PASSWORD)" ]] || return 1
-  local p fisica achou=nao
-  fisica="$(cd "$RAIZ" && pwd -P)"
-  while IFS= read -r p; do
-    [[ "$p" == "$RAIZ" || "$p" == "$fisica" ]] || return 1
+  local p e achou=nao
+  while IFS='|' read -r p e; do
+    subido_daqui "$p" "$e" || return 1
     achou=sim
   done < <(pastas_de_origem)
   if [[ -f "$(registro)" ]]; then
@@ -159,14 +165,32 @@ instalacao_desta_pasta() {
   fi
 }
 
-# Origem incerta: este .env veio de um instalar (tem a senha), sobrou algo com as duas labels
-# (volume do banco ou servidor de jogo), mas não há registro da dona nem container do Compose.
+# Origem incerta: este .env veio de um instalar (tem a senha), mas não dá para saber com que .env
+# a instalação foi subida: um container do Compose desta pasta não mostra o .env (subido sem
+# --env-file ou com vários), ou sobrou algo com as duas labels (volume do banco ou servidor de
+# jogo) sem registro da dona nem container do Compose.
 origem_incerta() {
-  [[ -n "$(env_get JAMALIA_DB_PASSWORD)" && ! -f "$(registro)" && -z "$(pastas_de_origem)" ]] &&
+  [[ -n "$(env_get JAMALIA_DB_PASSWORD)" ]] || return 1
+  local p e
+  while IFS='|' read -r p e; do
+    [[ "$(canonico "$p")" != "$(canonico "$RAIZ")" || (-n "$e" && "$e" != *,*) ]] || return 0
+  done < <(pastas_de_origem)
+  [[ ! -f "$(registro)" && -z "$(pastas_de_origem)" ]] &&
     [[ -n "$(ids_do_jamalia ps -a 2>/dev/null)$(ids_do_jamalia volume ls 2>/dev/null)" ]]
 }
+# Pasta e .env de um container do Compose que não foi subido daqui com este .env, para a mensagem.
+onde_foi_subida() {
+  local p e
+  while IFS='|' read -r p e; do
+    subido_daqui "$p" "$e" || {
+      printf ': o Docker mostra o painel subido de %s com %s' "$p" "${e:-?}"
+      return 0
+    }
+  done < <(pastas_de_origem)
+  return 0
+}
 texto_origem_incerta() {
-  printf '%s' "Não dá para saber de que pasta é a instalação '$(instancia)': sobrou o banco ou um servidor de jogo dela, mas não há registro da dona ($(registro)) nem container do painel que mostre a pasta. Se ela é mesmo desta pasta e deste .env, suba o painel uma vez daqui (cd $RAIZ && docker compose -p $(instancia) --env-file $ENV_FILE up -d) e rode o comando de novo: o script grava o registro. Se não é, rode na pasta que instalou, ou use outro prefixo."
+  printf '%s' "Não dá para saber de que pasta é a instalação '$(instancia)' nem com que .env ela foi subida: sobrou só o banco ou um servidor de jogo dela, sem registro da dona ($(registro)), ou o painel foi subido sem --env-file. Se ela é mesmo desta pasta e deste .env, suba o painel uma vez daqui (cd $RAIZ && docker compose -p $(instancia) --env-file $ENV_FILE up -d --force-recreate) e rode o comando de novo: o script grava o registro. Se não é, rode na pasta e com o .env que instalaram, ou use outro prefixo."
 }
 
 # --- Checagens (E1-03) ------------------------------------------------------------------
@@ -240,7 +264,7 @@ verificar() {
       faltas+=("$(texto_origem_incerta)")
     elif [[ -f "$(registro)" || -n "$(ids_do_jamalia ps -a)$(ids_do_jamalia volume ls)" ]]; then
       if [[ -f "$ENV_FILE" ]]; then
-        faltas+=("O prefixo '$(instancia)' do $ENV_FILE já é de outra instalação nesta máquina (de outra pasta ou outro .env). Troque o JAMALIA_INSTANCE nesse arquivo ou use um .env novo com --env e --prefixo NOME.")
+        faltas+=("O prefixo '$(instancia)' do $ENV_FILE já é de outra instalação nesta máquina (de outra pasta ou outro .env)$(onde_foi_subida). Troque o JAMALIA_INSTANCE nesse arquivo ou use um .env novo com --env e --prefixo NOME.")
       else
         faltas+=("Já existe uma instalação com o prefixo '$(instancia)' nesta máquina (de outra pasta ou outro .env). Escolha outro com --prefixo NOME.")
       fi
