@@ -272,6 +272,11 @@ paths:
         - Disco: `JAMALIA_GAME_DISK_MB`, em MiB (20480 = 20 GiB). O Docker não limita disco; o Wings
           soma o tamanho da pasta e, passado o limite, desliga o servidor e não deixa ligar de novo.
         - `0` ou vazio: sem limite.
+
+        O container leva as labels `io.jamalia.managed=true`, `io.jamalia.instance` (o
+        `JAMALIA_INSTANCE` do `.env`) e `io.jamalia.server` (o id do servidor). O nome do container
+        é o id do servidor, sem prefixo: o Wings 1.0.0 usa esse id como nome e não tem opção de
+        prefixo. Para achar os containers de uma instalação, filtre pelas duas primeiras labels.
       x-status: implementado
       requestBody:
         required: true

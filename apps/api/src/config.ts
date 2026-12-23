@@ -7,6 +7,8 @@ export interface Config {
   cookieSecure: boolean;
   sessionTtlHours: number;
   logLevel: string;
+  /** Prefixo desta instalação (JAMALIA_INSTANCE); vai na label io.jamalia.instance dos containers de jogo. */
+  instance: string;
   /** Limite de CPU de cada servidor de jogo, em % de um núcleo (200 = 2 núcleos). Padrão 0: sem limite. */
   gameCpuPercent: number;
   /** Limite de disco de cada servidor de jogo, em MiB. Padrão 0: sem limite. O Wings confere, não o Docker. */
@@ -65,6 +67,15 @@ function limit(env: Env, name: string, fallback: number): number {
   return value;
 }
 
+/** Mesmas regras do JAMALIA_INSTANCE no .env: letras minúsculas, números e hífen. */
+function instance(env: Env): string {
+  const value = env.INSTANCE?.trim() || "jamalia";
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(value)) {
+    throw new Error("Variável de ambiente INSTANCE precisa ter só letras minúsculas, números e hífen");
+  }
+  return value;
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const databaseUrl = required(env, "DATABASE_URL");
   const setupToken = required(env, "SETUP_TOKEN");
@@ -79,6 +90,7 @@ export function loadConfig(env: Env = process.env): Config {
     cookieSecure: env.COOKIE_SECURE !== "false",
     sessionTtlHours: integer(env, "SESSION_TTL_HOURS", 168),
     logLevel: env.LOG_LEVEL ?? "info",
+    instance: instance(env),
     gameCpuPercent: limit(env, "GAME_CPU_PERCENT", 0),
     gameDiskMb: limit(env, "GAME_DISK_MB", 0),
     secretKey: secretKey(env),

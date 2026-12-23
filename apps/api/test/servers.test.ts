@@ -461,7 +461,11 @@ describe("rotas que o Wings chama", () => {
       // Sem aceite, a instalação não grava o eula.txt.
       EULA_ACCEPTED_AT: "",
     });
-    expect(settings.labels).toEqual({ "io.jamalia.managed": "true", "io.jamalia.server": server.id });
+    expect(settings.labels).toEqual({
+      "io.jamalia.managed": "true",
+      "io.jamalia.instance": "jamalia",
+      "io.jamalia.server": server.id,
+    });
     expect(process_configuration.stop).toEqual({ type: "command", value: "stop" });
     // O Wings não troca {{server.*}}: a porta do jogo vai escrita no server.properties.
     expect(process_configuration.configs[0].replace).toEqual([
