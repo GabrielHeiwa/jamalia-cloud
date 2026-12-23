@@ -430,6 +430,74 @@ roda -- wings --env "$ENVP" --config "$TMP/config-p.yml"
 espera "wings --config depois do instalar não marca a pasta que já existia com arquivos" \
   bash -c "test $RC -eq 0 && test -e '$TMP/pasta-p/config.yml' && test ! -e '$TMP/pasta-p/.jamalia-instalacao'"
 
+echo "Revisor rodada 8: sem o registro da dona, só prova positiva vale"
+ENVR="$TMP/r8.env"
+REGR="$TMP/home/.local/state/jamalia/instalacoes/teste-r"
+roda -- instalar --env "$ENVR" --prefixo teste-r --porta-web 18600 --porta-api 18601 --porta-banco 15600 --porta-wings 18602 --porta-sftp 12600 --pasta-wings "$TMP/wings-r"
+espera "instalar grava a dona (este .env e esta pasta), só para o dono ler" \
+  bash -c "test $RC -eq 0 && grep -qx 'env=$ENVR' '$REGR' && grep -qx 'raiz=$(cd "$RAIZ" && pwd -P)' '$REGR' && test \"\$(stat -c %a '$REGR')\" = 600"
+# Outra cópia usa uma cópia do .env de verdade (com as senhas), e a instalação é de antes do registro.
+ENVRC="$TMP/r8-copia.env"
+cp "$ENVR" "$ENVRC"
+rm -f "$REGR"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-r" -- verificar --env "$ENVRC"
+espera "item 3: só o volume do banco e sem registro: outra cópia não passa no verificar" \
+  bash -c "test $RC -ne 0 && grep -q 'Não dá para saber de que pasta é a instalação' '$TMP/saida'"
+espera "item 3: a recusa diz como provar a pasta" tem "$TMP/saida" "docker compose -p teste-r --env-file $ENVRC up -d"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-r" -- instalar --env "$ENVRC"
+espera "item 3: só o volume do banco e sem registro: o instalar não sobe o banco nem grava registro" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$REGR'"
+roda FAKE_IDS="jogo-r" FAKE_PASTA="" FAKE_VOLUMES="vol-r" -- instalar --env "$ENVRC"
+espera "item 1: servidor de jogo parado, sem a pasta de origem, não prova que a pasta é a dona" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && test ! -e '$REGR'"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-r" -- instalar --env "$ENVR"
+espera "origem incerta: o instalar recusa também com o .env original, sem adivinhar" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG'"
+roda FAKE_IDS="api-r jogo-r" FAKE_PASTA="$RAIZ" FAKE_VOLUMES="vol-r" -- instalar --env "$ENVR"
+espera "sem registro, com o painel subido desta pasta: instala de novo e grava a dona" \
+  bash -c "test $RC -eq 0 && grep -qx 'env=$ENVR' '$REGR'"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-r" -- instalar --env "$ENVRC"
+espera "com o registro gravado, a cópia do .env em outro arquivo continua recusada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG'"
+roda FAKE_IDS="" FAKE_VOLUMES="vol-r" -- verificar --env "$ENVR"
+espera "com o registro gravado, a dona passa no verificar só com o volume" test "$RC" -eq 0
+espera "item 4: o script tem permissão de execução (o README chama scripts/jamalia.sh direto)" test -x "$SCRIPT"
+
+echo "Revisor rodada 8: subir, descer, estado e desinstalar sem o registro da dona"
+ENVS="$TMP/r8s.env"
+REGS="$TMP/home/.local/state/jamalia/instalacoes/teste-s"
+roda -- instalar --env "$ENVS" --prefixo teste-s --porta-web 18610 --porta-api 18611 --porta-banco 15610 --porta-wings 18612 --porta-sftp 12610 --pasta-wings "$TMP/wings-s"
+# Outra cópia com uma cópia do .env de verdade, e a instalação é de antes do registro.
+ENVSC="$TMP/r8s-copia.env"
+cp "$ENVS" "$ENVSC"
+rm -f "$REGS"
+# Item 1: a instalação foi descida com um jogo. Sobrou o container parado do jogo, que não tem
+# a pasta de origem (não vem do Compose), e o volume do banco.
+SOBRA=(FAKE_IDS=jogo-s FAKE_PASTA= FAKE_VOLUMES=vol-s)
+roda "${SOBRA[@]}" -- estado --env "$ENVSC"
+espera "item 1: estado de outra cópia, só com o jogo parado: recusa, explica e não lista nada" \
+  bash -c "test $RC -ne 0 && ! grep -qE 'docker-compose(\.wings)?\.yml ps' '$LOG' && ! grep -q 'Servidores de jogo' '$TMP/saida' && grep -q 'Não dá para saber de que pasta' '$TMP/saida'"
+roda "${SOBRA[@]}" -- subir --env "$ENVSC"
+espera "item 1: subir de outra cópia, só com o jogo parado: recusa e não sobe nada" bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG'"
+roda "${SOBRA[@]}" -- descer --env "$ENVSC"
+espera "item 1: descer de outra cópia, só com o jogo parado: recusa e não para nada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' down' '$LOG' && ! grep -q '^docker stop' '$LOG'"
+roda "${SOBRA[@]}" -- desinstalar --env "$ENVSC" --apagar-dados --confirmar teste-s
+espera "item 1: desinstalar de outra cópia, só com o jogo parado: recusa e não remove o volume do banco" \
+  bash -c "test $RC -ne 0 && ! grep -qE ' down| rm ' '$LOG' && test -f '$ENVSC'"
+espera "item 1: nenhuma dessas recusas grava registro" test ! -e "$REGS"
+# Item 2: instalação de antes do registro, no ar, subida desta pasta e sem jogo.
+roda FAKE_IDS=api-s FAKE_PASTA="$RAIZ" -- descer --env "$ENVS"
+espera "item 2: a dona desce a instalação de antes do registro e grava a dona" \
+  bash -c "test $RC -eq 0 && grep -q 'docker-compose.yml down' '$LOG' && grep -qx 'env=$ENVS' '$REGS'"
+roda FAKE_IDS= FAKE_VOLUMES=vol-s -- estado --env "$ENVS"
+espera "item 2: com a instalação descida, a dona ainda vê o estado" bash -c "test $RC -eq 0 && grep -q 'docker-compose.yml ps' '$LOG'"
+roda FAKE_IDS= FAKE_VOLUMES=vol-s -- subir --env "$ENVS"
+espera "item 2: com a instalação descida, a dona ainda sobe" bash -c "test $RC -eq 0 && grep -q 'docker-compose.yml up -d' '$LOG'"
+roda FAKE_IDS= FAKE_VOLUMES=vol-s -- subir --env "$ENVSC"
+espera "item 2: depois do registro, a cópia do .env em outro arquivo continua recusada" \
+  bash -c "test $RC -ne 0 && ! grep -q ' up -d' '$LOG' && grep -q 'não é a dona' '$TMP/saida'"
+
 echo "Regras gerais"
 espera "o script não chama prune" bash -c "! grep -qE 'docker[^#]*prune' '$SCRIPT'"
 espera "em nenhum teste rodou sudo, prune ou docker system" test ! -e "$TMP/proibido"

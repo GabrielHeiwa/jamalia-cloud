@@ -118,6 +118,19 @@ export const allowlistRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config
         );
       }
     });
+  // Uma mudança por vez em cada servidor: cada uma lê, muda e grava o whitelist.json inteiro.
+  // Sem a fila, duas mudanças juntas liam a mesma lista e a segunda apagava a primeira.
+  const queues = new Map<string, Promise<unknown>>();
+  const withChange = <T>(reply: FastifyReply, serverId: string, run: (call: ServerCall) => Promise<T>) => {
+    const key = serverId.toLowerCase();
+    const result = (queues.get(key) ?? Promise.resolve()).then(() => withList(reply, serverId, run));
+    const tail = result.catch(() => {});
+    queues.set(key, tail);
+    void tail.then(() => {
+      if (queues.get(key) === tail) queues.delete(key);
+    });
+    return result;
+  };
 
   app.get(
     "/servers/:serverId/allowlist",
@@ -143,7 +156,7 @@ export const allowlistRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config
       },
     },
     async (request, reply) =>
-      withList(reply, request.params.serverId, async (call) => {
+      withChange(reply, request.params.serverId, async (call) => {
         const { enabled } = request.body;
         const players = parsePlayers(await readFile(call, "/whitelist.json"));
         if (await isLive(call)) {
@@ -170,7 +183,7 @@ export const allowlistRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config
       },
     },
     async (request, reply) =>
-      withList(reply, request.params.serverId, async (call) => {
+      withChange(reply, request.params.serverId, async (call) => {
         const found = await lookup(config, request.body.name);
         if (found === "nao_existe") {
           return apiError(
@@ -209,7 +222,7 @@ export const allowlistRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config
       },
     },
     async (request, reply) =>
-      withList(reply, request.params.serverId, async (call) => {
+      withChange(reply, request.params.serverId, async (call) => {
         const uuid = request.params.playerUuid.toLowerCase();
         const players = parsePlayers(await readFile(call, "/whitelist.json"));
         const rest = players.filter((player) => player.uuid.toLowerCase() !== uuid);
