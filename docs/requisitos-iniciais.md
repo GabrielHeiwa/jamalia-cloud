@@ -74,7 +74,7 @@ flowchart TD
 | E1-05 | O dono entra no painel com login e senha. |
 | E1-06 | O painel lista as máquinas conectadas e mostra se cada uma responde. |
 | E1-07 | O dono cria um servidor de Minecraft Java com Paper, escolhendo máquina, nome, versão, memória e porta. |
-| E1-08 | O dono aceita a licença de uso (EULA) do Minecraft ao criar o servidor; o painel não aceita por ele. **[proposta]** |
+| E1-08 | Só o dono aceita a licença de uso (EULA) do Minecraft; o painel nunca aceita por ele. O servidor pode ser criado sem o aceite: fica em "Aguardando EULA" e só liga depois que o dono aceitar. |
 | E1-09 | O dono liga, desliga e reinicia o servidor. |
 | E1-10 | O console mostra as mensagens ao vivo e aceita comandos do jogo. |
 | E1-11 | O dono vê, edita, envia e baixa arquivos do servidor. |

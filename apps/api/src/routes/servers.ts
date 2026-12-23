@@ -6,6 +6,7 @@ import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, type serverStates, servers } from "../db/schema.js";
 import { JAVA_IMAGES, latestBuild, listVersions, PaperUnavailable } from "../servers/paper.js";
+import { portInUse } from "../servers/ports.js";
 import { eulaFile, WingsRejected, WingsUnavailable, wingsFetch } from "../servers/wings.js";
 import { requireUser } from "./auth.js";
 import { apiError, ErrorBody } from "./errors.js";
@@ -103,6 +104,16 @@ export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }>
   app.decorateRequest("user", null);
   app.addHook("preHandler", requireUser(db));
 
+  /**
+   * Algum programa já ouve nessa porta na máquina? O Wings local roda no Docker desta máquina e é
+   * conferido por PORT_CHECK_HOST; máquinas de fora, pelo endereço do Wings delas.
+   */
+  async function busyOnMachine(machine: MachineRow, port: number) {
+    if (!config.portCheckHost) return false;
+    const host = machine.wingsHost === config.wingsHost ? config.portCheckHost : machine.wingsHost;
+    return (await portInUse(host, port)) === true;
+  }
+
   async function findServer(id: string) {
     const [found] = await db
       .select({ server: servers, machine: machines })
@@ -149,6 +160,42 @@ export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }>
     },
   );
 
+  // Porta que o formulário sugere: a primeira livre no painel e na máquina, a partir de 25565.
+  app.get(
+    "/machines/:machineId/free-port",
+    {
+      schema: {
+        params: Type.Object({ machineId: Type.String({ format: "uuid" }) }),
+        response: {
+          200: Type.Object({ port: Type.Integer() }),
+          401: ErrorBody,
+          404: ErrorBody,
+          409: ErrorBody,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { machineId } = request.params;
+      const [machine] = await db.select().from(machines).where(eq(machines.id, machineId)).limit(1);
+      if (!machine) return apiError(reply, 404, "nao_encontrado", "Máquina não encontrada.");
+      const rows = await db
+        .select({ port: servers.port })
+        .from(servers)
+        .where(eq(servers.machineId, machineId));
+      const used = new Set([machine.wingsPort, machine.sftpPort, ...rows.map((row) => row.port)]);
+      const last = Math.min(config.firstGamePort + 100, 65535);
+      for (let port = config.firstGamePort; port <= last; port++) {
+        if (!used.has(port) && !(await busyOnMachine(machine, port))) return { port };
+      }
+      return apiError(
+        reply,
+        409,
+        "sem_porta_livre",
+        "Não há porta livre perto da 25565. Digite outra porta.",
+      );
+    },
+  );
+
   app.get(
     "/servers",
     { schema: { response: { 200: Type.Object({ servers: Type.Array(Server) }), 401: ErrorBody } } },
@@ -189,6 +236,9 @@ export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }>
         return apiError(reply, 409, "nome_em_uso", "Já existe um servidor com esse nome.");
       if (taken || port === machine.wingsPort || port === machine.sftpPort) {
         return apiError(reply, 409, "porta_em_uso", "Essa porta já está em uso nessa máquina.");
+      }
+      if (await busyOnMachine(machine, port)) {
+        return apiError(reply, 409, "porta_em_uso", "Outro programa já usa essa porta na máquina.");
       }
       const [reserved] = await db
         .select({ total: sum(servers.memoryMb).mapWith(Number) })

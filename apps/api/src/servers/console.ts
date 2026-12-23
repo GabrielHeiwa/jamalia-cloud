@@ -102,7 +102,16 @@ export function relayWingsConsole(options: RelayOptions) {
         return;
       case "status":
         live = args[0] ?? "";
-        options.send({ type: "state", state: await options.stateFor(live) });
+        try {
+          options.send({ type: "state", state: await options.stateFor(live) });
+        } catch {
+          // Banco fora do ar: avisa a tela e segue; um erro solto aqui derrubaria a API inteira.
+          options.send({
+            type: "error",
+            error: "banco_indisponivel",
+            message: "O banco de dados está fora do ar. O estado volta a aparecer quando ele voltar.",
+          });
+        }
         return;
       case "stats": {
         try {

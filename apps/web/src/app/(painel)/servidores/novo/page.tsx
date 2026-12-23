@@ -3,7 +3,7 @@
 import { CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import { MachineStatus } from "@/components/status";
 import { ApiError, api } from "@/lib/api";
@@ -33,6 +33,20 @@ export default function NovoServidorPage() {
   const chosen = machines?.find(
     (m) => m.id === (machineId ?? machines.find((x) => x.status === "online")?.id),
   );
+  // Sugere a primeira porta livre da máquina escolhida, até o dono digitar outra.
+  const [portTyped, setPortTyped] = useState(false);
+  const chosenId = chosen?.id;
+  useEffect(() => {
+    if (!chosenId || portTyped) return;
+    let current = true;
+    api.suggestPort(chosenId).then(
+      (suggested) => current && setPort(String(suggested)),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [chosenId, portTyped]);
   const free = chosen?.memoryTotalMb ? chosen.memoryTotalMb - (chosen.memoryReservedMb ?? 0) : undefined;
   const fits = (mb: number) => free === undefined || mb <= free;
   // Escolha do dono, se ainda couber; senão 4 GB, ou a maior opção que cabe. Nunca fica uma opção bloqueada.
@@ -162,7 +176,10 @@ export default function NovoServidorPage() {
               min={1024}
               max={65535}
               value={port}
-              onChange={(e) => setPort(e.target.value)}
+              onChange={(e) => {
+                setPortTyped(true);
+                setPort(e.target.value);
+              }}
               aria-invalid={error?.code === "porta_em_uso"}
             />
           </div>
