@@ -224,10 +224,19 @@ texto_origem_incerta() {
 # subir, descer, estado e desinstalar: só na cópia dona da instalação, antes de qualquer ação.
 exige_dona() {
   exige_env
-  instalacao_desta_pasta && return 0
-  msg "Esta cópia não é a dona da instalação '$(instancia)': ela foi instalada de outra pasta ou" >&2
-  msg "com outro .env, ou este .env não veio do instalar. Rode o comando na cópia que instalou," >&2
-  msg "com o .env dela. Se essa instalação não existe mais, veja o registro $(registro)." >&2
+  if instalacao_desta_pasta; then
+    # Instalação de antes do registro, confirmada pelos containers do Compose desta pasta: grava
+    # a dona antes de agir, para ela continuar reconhecida depois de descida (sem containers).
+    [[ -f "$(registro)" || -z "$(pastas_de_origem)" ]] || gravar_registro
+    return 0
+  fi
+  if origem_incerta; then
+    msg "$(texto_origem_incerta)" >&2
+  else
+    msg "Esta cópia não é a dona da instalação '$(instancia)': ela foi instalada de outra pasta ou" >&2
+    msg "com outro .env, ou este .env não veio do instalar. Rode o comando na cópia que instalou," >&2
+    msg "com o .env dela. Se essa instalação não existe mais, veja o registro $(registro)." >&2
+  fi
   erro "Nada foi alterado."
 }
 
