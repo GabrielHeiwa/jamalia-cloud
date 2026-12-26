@@ -49,6 +49,11 @@ export interface RevisionSummary {
   note: string | null;
   restoredFrom: number | null;
 }
+export interface Revisions {
+  currentRevision: number;
+  appliedRevision: number | null;
+  revisions: RevisionSummary[];
+}
 export interface Published {
   revision: RevisionSummary;
   applied: "next_start" | "live" | "restarted" | "reinstalling";
@@ -65,5 +70,11 @@ export function revisoes(id: string) {
     discard: () => request<void>(`${base}/draft`, { method: "DELETE" }),
     publish: (body: { baseRevision: number; confirmDowngrade: boolean; note?: string }) =>
       request<Published>(`${base}/draft/publish`, { method: "POST", body }),
+    list: () => request<Revisions>(`${base}/revisions`),
+    get: (n: number) => request<RevisionSummary & { config: ServerConfig }>(`${base}/revisions/${n}`),
+    diff: (n: number) => request<Comparison>(`${base}/revisions/${n}/diff`),
+    restore: (n: number, body: { baseRevision: number; confirmDowngrade: boolean }) =>
+      request<Published>(`${base}/revisions/${n}/restore`, { method: "POST", body }),
+    apply: () => request<Published>(`${base}/revisions/apply`, { method: "POST" }),
   };
 }

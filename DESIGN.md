@@ -145,6 +145,12 @@ Criar servidor mostra o endereço real que os amigos vão usar (endereço da má
 
 Em Jogadores, o estado da lista aparece por escrito ao lado do título. O formulário fica acima dos nomes. Remover pede confirmação na própria linha e mantém o nome visível.
 
+Configurações salva só um rascunho. Enquanto houver rascunho, um aviso índigo diz quando foi salvo, por quem e quantas mudanças tem, com Descartar e Publicar (a ação principal). Senhas do `server.properties` nunca aparecem: o campo fica vazio, do tipo senha, com "Senha guardada".
+
+Publicar e Voltar para uma revisão usam o mesmo diálogo largo: tabela O que muda, Antes e Depois, aviso índigo quando o servidor reinicia ou reinstala, e confirmação extra para versão mais antiga. Senha aparece só como nova, trocada ou apagada.
+
+Em Revisões, a tabela mostra número, data, autor e o que mudou; a revisão que está na máquina leva o selo No servidor. Ver abre a configuração abaixo da tabela. Revisão publicada que não chegou à máquina vira aviso vermelho com Aplicar de novo. No editor de arquivos, o `server.properties` abre só para leitura, com link para Configurações.
+
 ## Máquinas
 
 O detalhe repete o padrão do servidor: caminho, título com estado e painel de detalhes. Depois do cadastro, a tela vira uma lista numerada de passos, com o comando em mono num chip canvas. Baixar o `config.yml` é um botão; o arquivo nunca aparece na tela.

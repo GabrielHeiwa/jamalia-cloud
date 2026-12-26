@@ -1,12 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
-import { revisoesFalsas } from "./revisoes";
+import { arquivoGerenciado, revisoesFalsas } from "./revisoes";
 import { abrir, fotos } from "./servidor";
 
 const botao = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
-async function configuracoes(page: Page) {
+async function configuracoes(page: Page, opcoes: { maquinaFora?: boolean } = {}) {
   await abrir(page);
-  await revisoesFalsas(page);
+  await revisoesFalsas(page, opcoes);
   await page.getByRole("link", { name: "Configurações" }).click();
   await expect(page.getByText("Estes são os valores da revisão 1")).toBeVisible();
 }
@@ -69,4 +69,63 @@ async function publicar(page: Page, fotografar = false) {
 test("publicar o rascunho sem mostrar senhas", async ({ page }) => {
   await configuracoes(page);
   await publicar(page, true);
+});
+
+test("voltar para uma revisão sem mexer no mundo", async ({ page }) => {
+  await configuracoes(page);
+  await publicar(page);
+  await page.getByRole("link", { name: "Revisões" }).click();
+  const linha = (n: number) =>
+    page.getByRole("row").filter({ has: page.getByText(`Revisão ${n}`, { exact: true }) });
+  await expect(linha(2)).toContainText("Memória, max-players");
+  await expect(linha(2)).toContainText("Mais memória para o fim de semana");
+  await expect(linha(2)).toContainText("No servidor");
+  await expect(linha(1)).toContainText("Estado do servidor ao ativar as revisões");
+  await fotos(page, "25-revisoes");
+
+  await linha(1).getByRole("button", { name: "Ver" }).click();
+  await expect(page.getByRole("heading", { name: "Revisão 1" })).toBeVisible();
+  await expect(page.getByText("Senha guardada")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("senha-");
+  await botao(page, "Voltar para esta").click();
+  const dialogo = page.getByRole("dialog");
+  await expect(dialogo.getByRole("heading", { name: "Voltar para a revisão 1?" })).toBeVisible();
+  await expect(dialogo).toContainText("O mundo e os arquivos do jogo não mudam");
+  await expect(dialogo.getByRole("row", { name: /Memória\s*6 GB\s*4 GB/ })).toBeVisible();
+  await fotos(page, "26-voltar");
+  await dialogo.getByRole("button", { name: "Voltar para a revisão 1" }).click();
+  await expect(page.getByText("Pronto: a revisão 3 usa as configurações da revisão 1.")).toBeVisible();
+  await expect(linha(3)).toContainText("Voltou para a revisão 1");
+  await expect(linha(3)).toContainText("No servidor");
+});
+
+test("revisão que não chegou ao servidor e aplicar de novo", async ({ page }) => {
+  await configuracoes(page, { maquinaFora: true });
+  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await botao(page, "Salvar rascunho").click();
+  await botao(page, "Publicar").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Publicar" }).click();
+  await expect(page.getByText("A revisão foi criada, mas a máquina não respondeu.")).toBeVisible();
+  await page.getByRole("link", { name: "Abrir Revisões para aplicar de novo" }).click();
+  await expect(page.getByText("A revisão 2 foi publicada, mas ainda não chegou ao servidor.")).toBeVisible();
+  await fotos(page, "27-nao-aplicada");
+  await botao(page, "Aplicar de novo").click();
+  await expect(page.getByText("Revisão 2 aplicada. O servidor reiniciou com as mudanças.")).toBeVisible();
+  await expect(page.getByText("ainda não chegou ao servidor")).toHaveCount(0);
+});
+
+test("server.properties só para leitura no editor de arquivos", async ({ page }) => {
+  await abrir(page);
+  await revisoesFalsas(page);
+  await arquivoGerenciado(page);
+  await page.getByRole("link", { name: "Arquivos" }).click();
+  await botao(page, "server.properties").click();
+  await expect(page.getByLabel("Conteúdo")).toHaveValue(/max-players=20/);
+  await expect(page.getByLabel("Conteúdo")).not.toBeEditable();
+  await expect(page.getByText("Somente leitura. Edite pelas Configurações do servidor.")).toBeVisible();
+  await expect(botao(page, "Salvar")).toHaveCount(0);
+  await fotos(page, "28-arquivo-gerenciado");
+  await page.getByRole("link", { name: "Abrir Configurações" }).click();
+  await expect(page).toHaveURL(/\/configuracoes$/);
+  await expect(page.getByText("Estes são os valores da revisão 1")).toBeVisible();
 });

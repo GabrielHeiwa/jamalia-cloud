@@ -1,0 +1,208 @@
+"use client";
+
+import { CircleAlert, CircleCheck } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { ErroAoCarregar } from "@/components/carregando";
+import type { ServerState } from "@/lib/api";
+import { type Comparison, revisoes, type ServerConfig } from "@/lib/api/revisoes";
+import { useResource } from "@/lib/use-resource";
+import { Ferramenta } from "../ferramenta";
+import { APLICADO, ConfirmarMudancas, NOMES, valor } from "../mudancas";
+import styles from "../servidor.module.css";
+import css from "./revisoes.module.css";
+
+const data = (iso: string) =>
+  new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+const AJUSTES = ["minecraftVersion", "memoryMb", "cpuPercent", "diskMb"] as const;
+
+/** Nomes do que mudou de uma revisão para a seguinte, calculado na tela com as duas configurações. */
+function resumo(antes: ServerConfig | undefined, depois: ServerConfig) {
+  if (!antes) return "Estado do servidor ao ativar as revisões";
+  const chaves = (a: object, b: object) => [...new Set([...Object.keys(a), ...Object.keys(b)])];
+  const nomes = [
+    ...AJUSTES.filter((key) => antes[key] !== depois[key]).map((key) => NOMES[key]),
+    ...chaves(antes.properties, depois.properties).filter(
+      (k) => antes.properties[k] !== depois.properties[k],
+    ),
+    ...[...new Set([...antes.secretKeys, ...depois.secretKeys])].filter(
+      (k) => antes.secretKeys.includes(k) !== depois.secretKeys.includes(k),
+    ),
+  ];
+  return nomes.join(", ") || "Nada mudou";
+}
+
+function Revisoes({ id, state }: { id: string; state: ServerState }) {
+  const r = useMemo(() => revisoes(id), [id]);
+  const carregar = useCallback(async () => {
+    const lista = await r.list();
+    const configs = await Promise.all(lista.revisions.map((rev) => r.get(rev.number)));
+    return { ...lista, configs: new Map(configs.map((rev) => [rev.number, rev.config])), state };
+  }, [r, state]);
+  const { data: dados, error, reload } = useResource(carregar);
+  const [aberta, setAberta] = useState<number>();
+  const [voltar, setVoltar] = useState<{ n: number; diff: Comparison }>();
+  const [info, setInfo] = useState("");
+  const [falha, setFalha] = useState("");
+  if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
+  if (!dados) return <span className="skeleton" aria-busy="true" />;
+  const { currentRevision: atual, appliedRevision, revisions, configs } = dados;
+  const vista = aberta === undefined ? undefined : configs.get(aberta);
+
+  async function acao(job: () => Promise<string>) {
+    setInfo("");
+    setFalha("");
+    try {
+      setInfo(await job());
+    } catch (err) {
+      setFalha(err instanceof Error ? err.message : "Não deu certo. Tente de novo.");
+    }
+    await reload();
+  }
+
+  return (
+    <section className={`panel ${styles.join}`}>
+      <h2>Revisões</h2>
+      <p className="muted">
+        Cada publicação vira uma revisão. Voltar para uma revisão antiga muda só as configurações: o mundo
+        fica como está.
+      </p>
+      {appliedRevision !== atual && state !== "installing" && (
+        <div role="alert" className={`notice notice-error ${css.aviso}`}>
+          <CircleAlert />
+          <span>A revisão {atual} foi publicada, mas ainda não chegou ao servidor.</span>
+          <button
+            type="button"
+            className="btn"
+            onClick={() =>
+              acao(async () => `Revisão ${atual} aplicada. ${APLICADO[(await r.apply()).applied]}`)
+            }
+          >
+            Aplicar de novo
+          </button>
+        </div>
+      )}
+      {info && (
+        <p role="status" className="notice notice-info">
+          <CircleCheck />
+          {info}
+        </p>
+      )}
+      {falha && (
+        <p role="alert" className="notice notice-error">
+          <CircleAlert />
+          {falha}
+        </p>
+      )}
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Revisão</th>
+            <th>Data</th>
+            <th>Autor</th>
+            <th>O que mudou</th>
+            <th aria-label="Ações" />
+          </tr>
+        </thead>
+        <tbody>
+          {revisions.map((rev, i) => (
+            <tr key={rev.number} className={css.linha} aria-current={aberta === rev.number || undefined}>
+              <td>
+                <span className={css.numero}>
+                  <strong>Revisão {rev.number}</strong>
+                  {rev.number === appliedRevision && <span className="status status-ok">No servidor</span>}
+                </span>
+              </td>
+              <td data-label="Data">{data(rev.createdAt)}</td>
+              <td data-label="Autor">{rev.author ?? "Painel"}</td>
+              <td data-label="O que mudou">
+                <span className={css.mudou}>
+                  {rev.restoredFrom
+                    ? `Voltou para a revisão ${rev.restoredFrom}`
+                    : resumo(
+                        configs.get(revisions[i + 1]?.number ?? 0),
+                        configs.get(rev.number) as ServerConfig,
+                      )}
+                  {rev.note && rev.number > 1 && <span className="muted">{rev.note}</span>}
+                </span>
+              </td>
+              <td>
+                <button type="button" className="btn" onClick={() => setAberta(rev.number)}>
+                  Ver
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {vista && aberta !== undefined && (
+        <div className={css.vista}>
+          <div className={styles.row}>
+            <h3>Revisão {aberta}</h3>
+            {aberta !== atual && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() =>
+                  r.diff(aberta).then(
+                    (diff) => setVoltar({ n: aberta, diff }),
+                    (err: Error) => setFalha(err.message),
+                  )
+                }
+              >
+                Voltar para esta
+              </button>
+            )}
+          </div>
+          <dl className={css.config}>
+            {AJUSTES.map((key) => (
+              <div key={key}>
+                <dt>{NOMES[key]}</dt>
+                <dd className="mono">{valor({ key }, vista[key])}</dd>
+              </div>
+            ))}
+            {Object.entries(vista.properties).map(([key, value]) => (
+              <div key={key}>
+                <dt className="mono">{key}</dt>
+                <dd className="mono">{value || "(vazio)"}</dd>
+              </div>
+            ))}
+            {vista.secretKeys.map((key) => (
+              <div key={key}>
+                <dt className="mono">{key}</dt>
+                <dd>Senha guardada</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+      {voltar && (
+        <ConfirmarMudancas
+          open
+          title={`Voltar para a revisão ${voltar.n}?`}
+          comparison={voltar.diff}
+          confirmLabel={`Voltar para a revisão ${voltar.n}`}
+          onClose={() => setVoltar(undefined)}
+          onConfirm={async (confirmDowngrade) => {
+            const p = await r.restore(voltar.n, { baseRevision: atual, confirmDowngrade });
+            setVoltar(undefined);
+            await acao(
+              async () =>
+                `Pronto: a revisão ${p.revision.number} usa as configurações da revisão ${voltar.n}. ${APLICADO[p.applied]}`,
+            );
+          }}
+        >
+          <p>
+            O painel cria a revisão {atual + 1} com as configurações da revisão {voltar.n}. O mundo e os
+            arquivos do jogo não mudam, e o rascunho das Configurações continua guardado.
+          </p>
+        </ConfirmarMudancas>
+      )}
+    </section>
+  );
+}
+
+export default function RevisoesPage() {
+  return (
+    <Ferramenta>{(server) => <Revisoes id={server.id} state={server.state} key={server.id} />}</Ferramenta>
+  );
+}

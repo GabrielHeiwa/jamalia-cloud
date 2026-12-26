@@ -69,7 +69,9 @@ const publica = ({ secrets, ...config }: Config) => ({
 });
 const erro = (status: number, error: string, message: string) => ({ status, json: { error, message } });
 
-export async function revisoesFalsas(page: Page) {
+/** Com `maquinaFora`, a revisão nova é criada mas não chega ao servidor, até alguém aplicar de novo. */
+export async function revisoesFalsas(page: Page, opcoes: { maquinaFora?: boolean } = {}) {
+  let maquinaFora = !!opcoes.maquinaFora;
   const revs = [
     {
       number: 1,
@@ -90,6 +92,7 @@ export async function revisoesFalsas(page: Page) {
     },
   ];
   let rascunho: { config: Config; updatedAt: string } | null = null;
+  let aplicada = 1;
   const atual = () => revs[revs.length - 1] as (typeof revs)[number];
   const resumo = ({ config: _, ...rev }: (typeof revs)[number]) => rev;
   function nova(config: Config, extra: { note?: string | null; restoredFrom?: number }) {
@@ -105,6 +108,8 @@ export async function revisoesFalsas(page: Page) {
     };
     const { needs } = comparar(antes.config, config);
     revs.push(rev);
+    if (maquinaFora) return null;
+    aplicada = rev.number;
     return {
       revision: resumo(rev),
       applied: needs === "restart" ? "restarted" : needs === "reinstall" ? "reinstalling" : "live",
@@ -127,6 +132,16 @@ export async function revisoesFalsas(page: Page) {
     const metodo = req.method();
     const corpo = metodo === "GET" || metodo === "DELETE" ? {} : (req.postDataJSON() ?? {});
     const base = atual();
+    const responder = (publicada: object | null) =>
+      route.fulfill(
+        publicada
+          ? { status: 201, json: publicada }
+          : erro(
+              502,
+              "revisao_nao_aplicada",
+              "A revisão foi criada, mas a máquina não respondeu. Tente aplicar de novo.",
+            ),
+      );
     const verRascunho = () => {
       const config = rascunho?.config ?? base.config;
       return route.fulfill({
@@ -164,8 +179,47 @@ export async function revisoesFalsas(page: Page) {
         );
       const config = rascunho.config;
       rascunho = null;
-      return route.fulfill({ status: 201, json: nova(config, { note: corpo.note }) });
+      return responder(nova(config, { note: corpo.note }));
     }
-    return route.fulfill(erro(404, "nao_encontrado", "Rota sem resposta falsa."));
+    if (rota === "/revisions" && metodo === "GET") {
+      const revisions = [...revs].reverse().map(resumo);
+      return route.fulfill({ json: { currentRevision: base.number, appliedRevision: aplicada, revisions } });
+    }
+    if (rota === "/revisions/apply") {
+      maquinaFora = false;
+      aplicada = base.number;
+      return route.fulfill({ json: { revision: resumo(base), applied: "restarted" } });
+    }
+    const [, numero, acao] = /^\/revisions\/(\d+)(?:\/(\w+))?$/.exec(rota) ?? [];
+    const alvo = revs.find((rev) => rev.number === Number(numero));
+    if (!alvo) return route.fulfill(erro(404, "nao_encontrado", "Revisão não encontrada."));
+    if (!acao) return route.fulfill({ json: { ...resumo(alvo), config: publica(alvo.config) } });
+    if (acao === "diff") return route.fulfill({ json: comparar(base.config, alvo.config) });
+    if (corpo.baseRevision !== base.number)
+      return route.fulfill(
+        erro(409, "revisao_desatualizada", "Outra revisão foi publicada. Revise de novo."),
+      );
+    return responder(nova({ ...alvo.config }, { restoredFrom: alvo.number }));
   });
+}
+
+/** server.properties na pasta inicial, com o `managed` que a API manda para ele. */
+export function arquivoGerenciado(page: Page) {
+  return page.route(new RegExp(`/api/v1/servers/${id}/files\\?path=%2F$`), (route) =>
+    route.fulfill({
+      json: {
+        path: "/",
+        entries: [
+          { name: "server.properties", path: "server.properties", type: "file", size: 60, editable: true },
+        ],
+        managed: [
+          {
+            path: "/server.properties",
+            editIn: "settings",
+            message: "Edite pelas Configurações do servidor.",
+          },
+        ],
+      },
+    }),
+  );
 }

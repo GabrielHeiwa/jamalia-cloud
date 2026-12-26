@@ -1,6 +1,7 @@
 "use client";
 
 import { CircleAlert, CircleCheck, FilePen, Plus, X } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import { ApiError, api, type MinecraftVersion } from "@/lib/api";
@@ -219,6 +220,12 @@ function Configuracoes({ id }: { id: string }) {
   const [aberto, setAberto] = useState(false);
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
+  // A revisão foi publicada, mas não chegou ao servidor: o caminho é aplicar de novo em Revisões.
+  const [aplicar, setAplicar] = useState(false);
+  const avisar = (texto: string, naoAplicada = false) => {
+    setFalha(texto);
+    setAplicar(naoAplicada);
+  };
   if (error && !data) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!data) return <span className="skeleton" aria-busy="true" />;
   const [draft, versions] = data;
@@ -243,7 +250,7 @@ function Configuracoes({ id }: { id: string }) {
                 await r.discard();
                 setInfo("Rascunho descartado.");
               } catch (err) {
-                setFalha(err instanceof Error ? err.message : "Não foi possível descartar.");
+                avisar(err instanceof Error ? err.message : "Não foi possível descartar.");
               }
               await reload();
             }}
@@ -274,7 +281,10 @@ function Configuracoes({ id }: { id: string }) {
       {falha && (
         <p role="alert" className="notice notice-error">
           <CircleAlert />
-          {falha}
+          <span>
+            {falha}{" "}
+            {aplicar && <Link href={`/servidores/${id}/revisoes`}>Abrir Revisões para aplicar de novo</Link>}
+          </span>
         </p>
       )}
       <Formulario
@@ -284,7 +294,7 @@ function Configuracoes({ id }: { id: string }) {
         onSave={async (body) => {
           await r.save(body);
           setInfo("Rascunho salvo.");
-          setFalha("");
+          avisar("");
           await reload();
         }}
       />
@@ -303,10 +313,11 @@ function Configuracoes({ id }: { id: string }) {
               note: note || undefined,
             });
             setInfo(`Publicado como revisão ${p.revision.number}. ${APLICADO[p.applied]}`);
+            avisar("");
             setAberto(false);
           } catch (err) {
             if (!(err instanceof ApiError && err.code === "revisao_nao_aplicada")) throw err;
-            setFalha(err.message);
+            avisar(err.message, true);
             setAberto(false);
           } finally {
             await reload();
