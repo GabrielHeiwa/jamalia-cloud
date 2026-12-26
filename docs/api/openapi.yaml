@@ -3,8 +3,8 @@ info:
   title: Jamalia Cloud API
   version: 0.1.0
   description: |
-    Contrato da etapa 1 (jogável). Cada rota diz em `x-status` se já está
-    `implementado` ou `planejado`.
+    Contrato da etapa 1 (jogável) e das revisões da etapa 2 (rascunho, publicar e
+    voltar). Cada rota diz em `x-status` se já está `implementado` ou `planejado`.
 
     Regras gerais:
     - Autenticação por cookie `jamalia_session` (HttpOnly, SameSite=Strict, Secure),
@@ -416,7 +416,19 @@ paths:
           description: Itens da pasta, pastas primeiro
           content:
             application/json:
-              schema: { type: object, required: [path, entries], properties: { path: { type: string, description: "Pasta listada; `/` é a raiz" }, entries: { type: array, items: { $ref: "#/components/schemas/FileEntry" } } } }
+              schema:
+                type: object
+                required: [path, entries]
+                properties:
+                  path: { type: string, description: "Pasta listada; `/` é a raiz" }
+                  entries: { type: array, items: { $ref: "#/components/schemas/FileEntry" } }
+                  managed:
+                    type: array
+                    x-status: planejado
+                    description: |
+                      Arquivos desta pasta que o painel controla: abrem só para leitura, com o aviso
+                      de onde editar. Hoje: `/server.properties`, editado pelas configurações.
+                    items: { $ref: "#/components/schemas/ManagedFile" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -429,6 +441,9 @@ paths:
     get:
       tags: [Arquivos]
       summary: Lê um arquivo de texto para editar
+      description: |
+        Planejado (revisões): no `/server.properties`, as senhas (como `rcon.password`)
+        voltam como `********`. O download devolve o arquivo como está na máquina.
       x-status: implementado
       responses:
         "200": { description: Conteúdo em UTF-8, content: { text/plain: { schema: { type: string } } } }
@@ -451,7 +466,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "413": { description: "`envio_grande`: acima de 2 MiB", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`servidor_instalando` ou `arquivo_gerenciado` (o `/server.properties` se edita pelas configurações)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { $ref: "#/components/responses/MachineUnavailable" }
   /servers/{serverId}/files/upload:
     parameters: [{ $ref: "#/components/parameters/ServerId" }]
@@ -477,7 +492,7 @@ paths:
         "400": { description: "`caminho_invalido`, `nome_invalido` (ex.: `..` ou barra no nome) ou `sem_arquivos`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "413": { description: "`envio_grande`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`servidor_instalando` ou `arquivo_gerenciado` (enviar `server.properties` para a raiz; nada é gravado)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { $ref: "#/components/responses/MachineUnavailable" }
   /servers/{serverId}/files/download:
     parameters:
@@ -565,6 +580,174 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "`lista_invalida`: o whitelist.json tem erro; corrija pelo editor de arquivos", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { $ref: "#/components/responses/MachineUnavailable" }
+  /servers/{serverId}/draft:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    get:
+      tags: [Revisões]
+      summary: Rascunho das configurações, com as diferenças para a revisão atual (E2-01, E2-02)
+      description: |
+        Sem rascunho salvo, devolve `saved: false` com a configuração da revisão atual e
+        `changes` vazio: a tela de configurações abre sempre por aqui.
+
+        Servidor sem nenhuma revisão (criado antes das revisões ou recém-criado) ganha a
+        revisão 1 aqui, a partir do estado atual: versão, memória, limites e o
+        `server.properties` lido do servidor. Para isso a máquina precisa responder (502) e a
+        instalação precisa ter terminado (409 `servidor_instalando`).
+      x-status: planejado
+      responses:
+        "200": { description: Rascunho, content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
+    put:
+      tags: [Revisões]
+      summary: Salva o rascunho; não muda o servidor (E2-01)
+      description: |
+        Grava só o rascunho. O servidor, o `server.properties` e o git ficam como estão até o
+        dono publicar. O corpo traz a configuração inteira, menos as senhas.
+
+        Senhas (`rcon.password` e qualquer chave com `password`, `secret` ou `token` no nome):
+        vão em `secrets`, nunca em `properties`. Um texto define a senha; `null` apaga; a
+        chave fora de `secrets` mantém a senha que já existe. A API guarda as senhas cifradas
+        no banco e nunca as devolve, nem no git, nem nas diferenças, nem na tela.
+
+        Chaves que o painel controla e não entram aqui: `server-ip`, `server-port` e
+        `query.port` (vêm da porta do servidor) e `white-list` (tela Jogadores permitidos).
+
+        Trocar `minecraftVersion` fixa o build estável mais novo do Paper dessa versão, que
+        aparece em `config.paperBuild` antes de publicar.
+      x-status: planejado
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/DraftInput" } } }
+      responses:
+        "200": { description: Rascunho salvo, content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } } }
+        "400": { description: "`dados_invalidos`, `versao_indisponivel`, `chave_gerenciada` (chave que o painel controla), `chave_secreta` (senha em `properties`; mande em `secrets`) ou `valor_invalido` (quebra de linha ou `{{`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "`maquina_indisponivel` ou `paper_indisponivel`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      tags: [Revisões]
+      summary: Descarta o rascunho
+      x-status: planejado
+      responses:
+        "204": { description: Descartado (ou já não havia rascunho) }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /servers/{serverId}/draft/publish:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    post:
+      tags: [Revisões]
+      summary: Publica o rascunho como revisão nova e aplica no servidor (E2-02)
+      description: |
+        Cria a revisão `baseRevision + 1` (um commit no git do servidor) e aplica:
+        - só CPU ou disco: vale na hora, sem reiniciar (`applied: live`);
+        - memória, `server.properties` ou senhas: reinicia se o servidor estiver ligado
+          (`restarted`); desligado, vale no próximo ligar (`next_start`);
+        - versão do Minecraft: desliga (salvando o mundo), troca o jar e liga de novo se
+          estava ligado (`reinstalling`). O mundo, os plugins e os outros arquivos ficam.
+
+        `baseRevision` é a revisão que o dono viu nas diferenças; se outra revisão entrou
+        antes, a API recusa com `revisao_desatualizada`. Voltar para uma versão mais antiga
+        do Minecraft pode estragar o mundo: a API pede `confirmDowngrade: true`.
+
+        Se a máquina parar de responder depois de criar a revisão, a resposta é 502
+        `revisao_nao_aplicada`: a revisão existe, `appliedRevision` fica na anterior, e
+        `POST /servers/{serverId}/revisions/apply` tenta de novo.
+      x-status: planejado
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PublishInput" } } }
+      responses:
+        "201": { description: Revisão criada e aplicada, content: { application/json: { schema: { $ref: "#/components/schemas/Published" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`sem_rascunho`, `sem_mudancas`, `revisao_desatualizada`, `versao_mais_antiga` (falta `confirmDowngrade`), `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "`maquina_indisponivel` (nada foi criado) ou `revisao_nao_aplicada` (criada, falta aplicar)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /servers/{serverId}/revisions:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    get:
+      tags: [Revisões]
+      summary: Histórico de revisões, da mais nova para a mais antiga (E2-04)
+      x-status: planejado
+      responses:
+        "200":
+          description: Histórico
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [currentRevision, appliedRevision, revisions]
+                properties:
+                  currentRevision: { type: integer, description: A revisão mais nova }
+                  appliedRevision: { type: [integer, "null"], description: "A última que chegou ao servidor; diferente de `currentRevision` quando falta aplicar" }
+                  revisions: { type: array, items: { $ref: "#/components/schemas/RevisionSummary" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
+  /servers/{serverId}/revisions/apply:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    post:
+      tags: [Revisões]
+      summary: Aplica de novo a revisão atual quando ela não chegou ao servidor
+      x-status: planejado
+      responses:
+        "200": { description: Aplicada, content: { application/json: { schema: { $ref: "#/components/schemas/Published" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`ja_aplicada` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "`revisao_nao_aplicada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /servers/{serverId}/revisions/{number}:
+    parameters:
+      - { $ref: "#/components/parameters/ServerId" }
+      - { $ref: "#/components/parameters/RevisionNumber" }
+    get:
+      tags: [Revisões]
+      summary: Uma revisão com a configuração dela (E2-04)
+      x-status: planejado
+      responses:
+        "200": { description: Revisão, content: { application/json: { schema: { $ref: "#/components/schemas/Revision" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /servers/{serverId}/revisions/{number}/diff:
+    parameters:
+      - { $ref: "#/components/parameters/ServerId" }
+      - { $ref: "#/components/parameters/RevisionNumber" }
+    get:
+      tags: [Revisões]
+      summary: O que muda ao voltar para esta revisão (da atual para ela)
+      x-status: planejado
+      responses:
+        "200": { description: Diferenças, content: { application/json: { schema: { $ref: "#/components/schemas/Comparison" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /servers/{serverId}/revisions/{number}/restore:
+    parameters:
+      - { $ref: "#/components/parameters/ServerId" }
+      - { $ref: "#/components/parameters/RevisionNumber" }
+    post:
+      tags: [Revisões]
+      summary: Volta para esta revisão (E2-04, E2-05)
+      description: |
+        Cria uma revisão nova igual à escolhida (com as senhas dela) e aplica como no
+        publicar. O histórico não perde nada. O mundo não muda. O rascunho, se houver, fica.
+
+        Ainda não existe: o backup do mundo antes de voltar (E2-04) e a pergunta se o dono
+        também quer restaurar um backup (E2-05). Os dois chegam com a parte de backups.
+      x-status: planejado
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [baseRevision], properties: { baseRevision: { type: integer }, confirmDowngrade: { type: boolean } } } } }
+      responses:
+        "201": { description: Revisão criada e aplicada, content: { application/json: { schema: { $ref: "#/components/schemas/Published" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`sem_mudancas` (já é igual à atual), `revisao_desatualizada`, `versao_mais_antiga`, `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "`maquina_indisponivel` ou `revisao_nao_aplicada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 components:
   securitySchemes:
     sessionCookie: { type: apiKey, in: cookie, name: jamalia_session }
@@ -572,6 +755,7 @@ components:
     MachineId: { name: machineId, in: path, required: true, schema: { type: string, format: uuid } }
     ServerId: { name: serverId, in: path, required: true, schema: { type: string, format: uuid } }
     FilePath: { name: path, in: query, required: true, schema: { type: string, examples: [server.properties] } }
+    RevisionNumber: { name: number, in: path, required: true, schema: { type: integer, minimum: 1 } }
   responses:
     UserWithSession:
       description: Sessão aberta; o cookie `jamalia_session` vem no `set-cookie`
@@ -684,3 +868,125 @@ components:
       type: object
       required: [type, command]
       properties: { type: { const: command }, command: { type: string, maxLength: 1000, examples: ["say Olá!"] } }
+    ManagedFile:
+      type: object
+      required: [path, editIn, message]
+      properties:
+        path: { type: string, examples: [/server.properties] }
+        editIn: { type: string, enum: [settings], description: "`settings`: tela de configurações do servidor" }
+        message: { type: string, examples: ["Edite pelas Configurações do servidor."] }
+    ServerConfig:
+      type: object
+      description: |
+        O que uma revisão guarda (E2-03). Nunca traz o valor de uma senha: só o nome em
+        `secretKeys`.
+      required: [minecraftVersion, paperBuild, memoryMb, cpuPercent, diskMb, properties, secretKeys, plugins]
+      properties:
+        minecraftVersion: { type: string, examples: ["1.21.4"] }
+        paperBuild: { type: integer, description: Build do Paper fixado para a versão; a API escolhe o estável mais novo ao trocar a versão }
+        memoryMb: { type: integer, minimum: 1024, maximum: 65536, description: Limite de memória }
+        cpuPercent: { type: [integer, "null"], minimum: 0, description: "Limite de CPU: 100 = um núcleo, 0 = sem limite, `null` = padrão da instalação" }
+        diskMb: { type: [integer, "null"], minimum: 0, description: "Limite de disco: 0 = sem limite, `null` = padrão da instalação" }
+        properties:
+          type: object
+          description: "Chaves do `server.properties`, sem senhas e sem as chaves que o painel controla"
+          additionalProperties: { type: string, maxLength: 1000 }
+          examples: [{ motd: "Servidor dos amigos", difficulty: normal, max-players: "10" }]
+        secretKeys: { type: array, items: { type: string }, description: "Senhas definidas, sem o valor", examples: [[rcon.password]] }
+        plugins:
+          type: array
+          description: Plugins e mods. Sempre vazia até o E2-10.
+          items: { $ref: "#/components/schemas/Plugin" }
+    Plugin:
+      type: object
+      x-status: planejado
+      description: Formato reservado para o E2-10
+      required: [name, version]
+      properties:
+        name: { type: string }
+        version: { type: string }
+        source: { type: string, description: "De onde veio (ex.: catálogo ou envio do dono)" }
+        sha256: { type: string }
+    DraftInput:
+      type: object
+      required: [minecraftVersion, memoryMb, properties]
+      properties:
+        minecraftVersion: { type: string }
+        memoryMb: { type: integer, minimum: 1024, maximum: 65536 }
+        cpuPercent: { type: [integer, "null"], minimum: 0, default: null }
+        diskMb: { type: [integer, "null"], minimum: 0, default: null }
+        properties: { type: object, additionalProperties: { type: string, maxLength: 1000 } }
+        secrets:
+          type: object
+          description: "Só as senhas que mudam: texto define, `null` apaga; a que não vier fica como está"
+          additionalProperties: { type: [string, "null"], maxLength: 200 }
+    Needs:
+      type: string
+      enum: [nothing, live, restart, reinstall]
+      description: |
+        O que publicar faz no servidor: `nothing` (nada muda nele), `live` (CPU ou disco,
+        sem reiniciar), `restart` (reinicia se estiver ligado) ou `reinstall` (troca o jar
+        da versão; o mundo fica).
+    Change:
+      type: object
+      required: [kind, key, change]
+      description: "Uma diferença. Em `kind: secret`, `from` e `to` nunca vêm"
+      properties:
+        kind: { type: string, enum: [setting, property, secret], description: "`setting`: versão, build, memória, CPU, disco ou plugins" }
+        key: { type: string, examples: [memoryMb, motd, rcon.password] }
+        change: { type: string, enum: [added, removed, changed] }
+        from: { type: [string, integer, "null"] }
+        to: { type: [string, integer, "null"] }
+    Comparison:
+      type: object
+      required: [changes, needs, downgrade]
+      properties:
+        changes: { type: array, items: { $ref: "#/components/schemas/Change" } }
+        needs: { $ref: "#/components/schemas/Needs" }
+        downgrade: { type: boolean, description: "Volta a uma versão mais antiga do Minecraft; publicar pede `confirmDowngrade`" }
+    Draft:
+      allOf:
+        - $ref: "#/components/schemas/Comparison"
+        - type: object
+          required: [saved, baseRevision, config, updatedAt, updatedBy]
+          properties:
+            saved: { type: boolean, description: "`false`: sem rascunho; `config` é a revisão atual" }
+            baseRevision: { type: integer, description: Revisão atual; mande de volta ao publicar }
+            config: { $ref: "#/components/schemas/ServerConfig" }
+            updatedAt: { type: [string, "null"], format: date-time }
+            updatedBy: { type: [string, "null"], description: Usuário que salvou }
+    RevisionSummary:
+      type: object
+      required: [number, createdAt, author, note, restoredFrom, commit]
+      properties:
+        number: { type: integer, minimum: 1 }
+        createdAt: { type: string, format: date-time }
+        author: { type: [string, "null"], description: "`null` na revisão 1 criada a partir do estado do servidor" }
+        note: { type: [string, "null"], maxLength: 200 }
+        restoredFrom: { type: [integer, "null"], description: Revisão copiada ao voltar }
+        commit: { type: string, description: Commit no git de revisões do servidor }
+    Revision:
+      allOf:
+        - $ref: "#/components/schemas/RevisionSummary"
+        - type: object
+          required: [config]
+          properties: { config: { $ref: "#/components/schemas/ServerConfig" } }
+    PublishInput:
+      type: object
+      required: [baseRevision]
+      properties:
+        baseRevision: { type: integer, description: "A `baseRevision` do rascunho que o dono viu" }
+        confirmDowngrade: { type: boolean, default: false }
+        note: { type: string, maxLength: 200, description: Nota curta do dono }
+    Published:
+      type: object
+      required: [revision, applied]
+      properties:
+        revision: { $ref: "#/components/schemas/RevisionSummary" }
+        applied:
+          type: string
+          enum: [next_start, live, restarted, reinstalling]
+          description: |
+            `next_start`: desligado, vale ao ligar. `live`: já vale. `restarted`: reiniciou.
+            `reinstalling`: trocando o jar; o estado vai para `installing` e volta sozinho
+            (liga de novo se estava ligado).
