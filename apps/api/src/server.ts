@@ -2,6 +2,8 @@ import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { createDb, runMigrations } from "./db/client.js";
 import { startMachineMonitor } from "./machines/monitor.js";
+import { RevisionRepos } from "./revisions/git.js";
+import { bootstrapRevisions } from "./revisions/store.js";
 
 const config = loadConfig();
 const { db, pool } = createDb(config.databaseUrl);
@@ -26,3 +28,10 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 }
 
 await app.listen({ host: config.host, port: config.port });
+
+// Servidores de antes das revisões ganham a revisão 1 a partir do estado atual (E2-03).
+if (config.secretKey) {
+  void bootstrapRevisions(db, config, new RevisionRepos(config.revisionsDir), app.log).catch((error) =>
+    app.log.warn({ err: error }, "não deu para criar as revisões iniciais"),
+  );
+}
