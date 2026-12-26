@@ -42,6 +42,20 @@ export interface DraftInput {
   /** Texto define, null apaga, a que não vier fica como está. */
   secrets: Record<string, string | null>;
 }
+export interface RevisionSummary {
+  number: number;
+  createdAt: string;
+  author: string | null;
+  note: string | null;
+  restoredFrom: number | null;
+}
+export interface Published {
+  revision: RevisionSummary;
+  applied: "next_start" | "live" | "restarted" | "reinstalling";
+}
+
+/** Igual à API: chave com password, passwd, secret ou token é senha. */
+export const ehSenha = (key: string) => /password|passwd|secret|token/i.test(key);
 
 export function revisoes(id: string) {
   const base = `/servers/${encodeURIComponent(id)}`;
@@ -49,5 +63,7 @@ export function revisoes(id: string) {
     draft: () => request<Draft>(`${base}/draft`),
     save: (body: DraftInput) => request<Draft>(`${base}/draft`, { method: "PUT", body }),
     discard: () => request<void>(`${base}/draft`, { method: "DELETE" }),
+    publish: (body: { baseRevision: number; confirmDowngrade: boolean; note?: string }) =>
+      request<Published>(`${base}/draft/publish`, { method: "POST", body }),
   };
 }

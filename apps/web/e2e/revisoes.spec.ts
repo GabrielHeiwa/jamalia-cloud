@@ -32,3 +32,41 @@ test("salvar e descartar o rascunho sem mudar o servidor", async ({ page }) => {
   await expect(page.getByText("Estes são os valores da revisão 1")).toBeVisible();
   await expect(page.getByLabel("Memória")).toHaveValue("4096");
 });
+
+/** Rascunho com memória, max-players e senha do RCON, publicado como revisão 2. */
+async function publicar(page: Page, fotografar = false) {
+  const senha = page.getByLabel("Valor de rcon.password");
+  await expect(senha).toHaveValue("");
+  await expect(senha).toHaveAttribute("type", "password");
+  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await page.getByLabel("Valor de max-players").fill("12");
+  await senha.fill("senha-nova-do-rcon");
+  if (fotografar) await fotos(page, "23-propriedades");
+  await botao(page, "Salvar rascunho").click();
+  await expect(page.getByText(/Há um rascunho salvo .* com 3 mudanças\./)).toBeVisible();
+  await expect(senha).toHaveValue("");
+
+  await botao(page, "Publicar").click();
+  const dialogo = page.getByRole("dialog");
+  await expect(dialogo.getByRole("heading", { name: "Publicar o rascunho?" })).toBeVisible();
+  for (const linha of [
+    /Memória\s*4 GB\s*6 GB/,
+    /max-players\s*20\s*12/,
+    /rcon\.password\s*Senha guardada\s*Senha trocada/,
+  ])
+    await expect(dialogo.getByRole("row", { name: linha })).toBeVisible();
+  await expect(dialogo).toContainText("Se o servidor estiver ligado, ele reinicia.");
+  await expect(dialogo).not.toContainText("senha-");
+  await dialogo.getByLabel("Nota (opcional)").fill("Mais memória para o fim de semana");
+  if (fotografar) await fotos(page, "24-publicar");
+  await dialogo.getByRole("button", { name: "Publicar" }).click();
+  await expect(
+    page.getByText("Publicado como revisão 2. O servidor reiniciou com as mudanças."),
+  ).toBeVisible();
+  await expect(page.getByText("Estes são os valores da revisão 2")).toBeVisible();
+}
+
+test("publicar o rascunho sem mostrar senhas", async ({ page }) => {
+  await configuracoes(page);
+  await publicar(page, true);
+});

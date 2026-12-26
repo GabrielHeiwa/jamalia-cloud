@@ -67,6 +67,7 @@ const publica = ({ secrets, ...config }: Config) => ({
   secretKeys: Object.keys(secrets).sort(),
   plugins: [],
 });
+const erro = (status: number, error: string, message: string) => ({ status, json: { error, message } });
 
 export async function revisoesFalsas(page: Page) {
   const revs = [
@@ -90,6 +91,25 @@ export async function revisoesFalsas(page: Page) {
   ];
   let rascunho: { config: Config; updatedAt: string } | null = null;
   const atual = () => revs[revs.length - 1] as (typeof revs)[number];
+  const resumo = ({ config: _, ...rev }: (typeof revs)[number]) => rev;
+  function nova(config: Config, extra: { note?: string | null; restoredFrom?: number }) {
+    const antes = atual();
+    const rev = {
+      number: antes.number + 1,
+      createdAt: new Date().toISOString(),
+      author: "dono",
+      note: extra.note ?? null,
+      restoredFrom: extra.restoredFrom ?? null,
+      commit: `c${antes.number + 1}`,
+      config,
+    };
+    const { needs } = comparar(antes.config, config);
+    revs.push(rev);
+    return {
+      revision: resumo(rev),
+      applied: needs === "restart" ? "restarted" : needs === "reinstall" ? "reinstalling" : "live",
+    };
+  }
 
   await page.route("**/api/v1/catalog/minecraft-versions", (route) =>
     route.fulfill({
@@ -136,9 +156,16 @@ export async function revisoesFalsas(page: Page) {
       rascunho = null;
       return route.fulfill({ status: 204 });
     }
-    return route.fulfill({
-      status: 404,
-      json: { error: "nao_encontrado", message: "Rota sem resposta falsa." },
-    });
+    if (rota === "/draft/publish") {
+      if (!rascunho) return route.fulfill(erro(409, "sem_rascunho", "Não há rascunho para publicar."));
+      if (corpo.baseRevision !== base.number)
+        return route.fulfill(
+          erro(409, "revisao_desatualizada", "Outra revisão foi publicada. Revise de novo."),
+        );
+      const config = rascunho.config;
+      rascunho = null;
+      return route.fulfill({ status: 201, json: nova(config, { note: corpo.note }) });
+    }
+    return route.fulfill(erro(404, "nao_encontrado", "Rota sem resposta falsa."));
   });
 }
