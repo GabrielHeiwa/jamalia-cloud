@@ -11,6 +11,7 @@ import { authRoutes } from "./routes/auth.js";
 import { consoleRoutes } from "./routes/console.js";
 import { fileRoutes } from "./routes/files.js";
 import { machineRoutes } from "./routes/machines.js";
+import { revisionRoutes } from "./routes/revisions.js";
 import { serverRoutes } from "./routes/servers.js";
 import { wingsRemoteRoutes } from "./routes/wings-remote.js";
 
@@ -68,6 +69,7 @@ export async function buildApp({ config, db }: { config: Config; db: Db }) {
   await app.register(consoleRoutes, { prefix: "/api/v1", db, config });
   await app.register(fileRoutes, { prefix: "/api/v1", db, config });
   await app.register(allowlistRoutes, { prefix: "/api/v1", db, config });
+  await app.register(revisionRoutes, { prefix: "/api/v1", db, config });
   await app.register(wingsRemoteRoutes, { prefix: "/api/remote", db, config });
   return app;
 }

@@ -1,0 +1,88 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { servers } from "../src/db/schema.js";
+import { db, type Harness, prepare, start, stop, wings } from "./apoio-revisoes.js";
+
+const PROPERTIES =
+  "motd=Servidor dos amigos\nserver-port=25601\nwhite-list=true\ndifficulty=normal\n" +
+  "enable-rcon=true\nrcon.password=segredo-do-rcon\n";
+
+let h: Harness;
+beforeAll(start);
+afterEach(async () => {
+  await h.app.close();
+});
+afterAll(stop);
+
+describe("histórico de revisões", () => {
+  it("lista e mostra a revisão 1, sem a senha e sem os dados internos da instalação", async () => {
+    h = await prepare(PROPERTIES);
+    const list = await h.api("GET", "/revisions");
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toEqual({
+      currentRevision: 1,
+      appliedRevision: 1,
+      revisions: [
+        {
+          number: 1,
+          createdAt: expect.any(String),
+          author: null,
+          note: "Estado do servidor ao ativar as revisões",
+          restoredFrom: null,
+          commit: expect.stringMatching(/^[0-9a-f]{40}$/),
+        },
+      ],
+    });
+    const one = await h.api("GET", "/revisions/1");
+    expect(one.statusCode).toBe(200);
+    expect(one.json()).toEqual({
+      ...list.json().revisions[0],
+      config: {
+        minecraftVersion: "1.21.4",
+        paperBuild: 232,
+        memoryMb: 2048,
+        cpuPercent: null,
+        diskMb: null,
+        properties: { motd: "Servidor dos amigos", difficulty: "normal", "enable-rcon": "true" },
+        secretKeys: ["rcon.password"],
+        plugins: [],
+      },
+    });
+    expect(list.body + one.body).not.toContain("segredo-do-rcon");
+    expect(wings.calls).toEqual(["GET /files/contents server.properties"]);
+  });
+
+  it("pede para esperar a instalação e avisa da máquina fora do ar", async () => {
+    h = await prepare(PROPERTIES);
+    await db.update(servers).set({ state: "installing" }).where(eq(servers.id, h.serverId));
+    const installing = await h.api("GET", "/revisions");
+    expect([installing.statusCode, installing.json().error]).toEqual([409, "servidor_instalando"]);
+    await db.update(servers).set({ state: "offline" }).where(eq(servers.id, h.serverId));
+    wings.down = true;
+    const down = await h.api("GET", "/revisions/1");
+    expect([down.statusCode, down.json().error]).toEqual([502, "maquina_indisponivel"]);
+  });
+
+  it("responde 404 para revisão ou servidor que não existe e apaga o git junto com o servidor", async () => {
+    h = await prepare(PROPERTIES);
+    expect((await h.api("GET", "/revisions/7")).json()).toMatchObject({ error: "nao_encontrado" });
+    const other = await h.app.inject({
+      method: "GET",
+      url: "/api/v1/servers/00000000-0000-4000-8000-000000000000/revisions",
+      cookies: h.cookies,
+    });
+    expect(other.statusCode).toBe(404);
+    const removed = await h.api("DELETE", `?confirm=${encodeURIComponent("Sobrevivência")}`);
+    expect(removed.statusCode).toBe(204);
+    expect(existsSync(join(h.config.revisionsDir, h.serverId))).toBe(false);
+    expect((await h.api("GET", "/revisions")).statusCode).toBe(404);
+  });
+
+  it("pede login", async () => {
+    h = await prepare(PROPERTIES);
+    const anonymous = await h.app.inject({ method: "GET", url: `/api/v1/servers/${h.serverId}/revisions` });
+    expect(anonymous.statusCode).toBe(401);
+  });
+});
