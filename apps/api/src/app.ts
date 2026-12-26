@@ -9,6 +9,7 @@ import { type Db, isDbUnavailable } from "./db/client.js";
 import { allowlistRoutes } from "./routes/allowlist.js";
 import { authRoutes } from "./routes/auth.js";
 import { consoleRoutes } from "./routes/console.js";
+import { draftRoutes } from "./routes/drafts.js";
 import { fileRoutes } from "./routes/files.js";
 import { machineRoutes } from "./routes/machines.js";
 import { revisionRoutes } from "./routes/revisions.js";
@@ -70,6 +71,7 @@ export async function buildApp({ config, db }: { config: Config; db: Db }) {
   await app.register(fileRoutes, { prefix: "/api/v1", db, config });
   await app.register(allowlistRoutes, { prefix: "/api/v1", db, config });
   await app.register(revisionRoutes, { prefix: "/api/v1", db, config });
+  await app.register(draftRoutes, { prefix: "/api/v1", db, config });
   await app.register(wingsRemoteRoutes, { prefix: "/api/remote", db, config });
   return app;
 }
