@@ -5,6 +5,7 @@ import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, type RevisionConfig, serverRevisions, servers } from "../db/schema.js";
+import { compare } from "../revisions/compare.js";
 import { RevisionRepos } from "../revisions/git.js";
 import {
   ensureRevisions,
@@ -19,7 +20,7 @@ import { requireUser } from "./auth.js";
 import { apiError, ErrorBody } from "./errors.js";
 import { machineDown } from "./servers.js";
 
-const Nullable = <T extends TSchema>(schema: T) => Type.Union([schema, Type.Null()]);
+export const Nullable = <T extends TSchema>(schema: T) => Type.Union([schema, Type.Null()]);
 const Params = Type.Object({ serverId: Type.String({ format: "uuid" }) });
 const RevisionParams = Type.Object({
   serverId: Type.String({ format: "uuid" }),
@@ -50,6 +51,25 @@ const RevisionSummary = Type.Object({
   restoredFrom: Nullable(Type.Integer()),
   commit: Type.String(),
 });
+const Value = Type.Union([Type.String(), Type.Integer(), Type.Null()]);
+export const Comparison = Type.Object({
+  changes: Type.Array(
+    Type.Object({
+      kind: Type.Union([Type.Literal("setting"), Type.Literal("property"), Type.Literal("secret")]),
+      key: Type.String(),
+      change: Type.Union([Type.Literal("added"), Type.Literal("removed"), Type.Literal("changed")]),
+      from: Type.Optional(Value),
+      to: Type.Optional(Value),
+    }),
+  ),
+  needs: Type.Union([
+    Type.Literal("nothing"),
+    Type.Literal("live"),
+    Type.Literal("restart"),
+    Type.Literal("reinstall"),
+  ]),
+  downgrade: Type.Boolean(),
+});
 const Errors = { 401: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody };
 
 /** O que a tela vê de uma configuração: sem a URL e a imagem internas e sem o valor das senhas. */
@@ -75,43 +95,62 @@ export const summary = (row: RevisionRow) => ({
   commit: row.commit,
 });
 
+export interface RevisionTarget {
+  server: typeof servers.$inferSelect;
+  machine: typeof machines.$inferSelect;
+  key: Buffer;
+  /** A revisão mais nova do servidor. */
+  current: RevisionRow;
+}
+
+/** Acha o servidor e garante a revisão 1; erros viram 404, 409 ou 502. */
+export async function withRevisions<T>(
+  { db, config, repos }: { db: Db; config: Config; repos: RevisionRepos },
+  reply: FastifyReply,
+  serverId: string,
+  run: (target: RevisionTarget) => Promise<T>,
+): Promise<T | FastifyReply> {
+  const [found] = await db
+    .select({ server: servers, machine: machines })
+    .from(servers)
+    .innerJoin(machines, eq(servers.machineId, machines.id))
+    .where(eq(servers.id, serverId))
+    .limit(1);
+  if (!found) return apiError(reply, 404, "nao_encontrado", "Servidor não encontrado.");
+  const key = config.secretKey;
+  if (!key) return machineDown(reply);
+  let current: RevisionRow;
+  try {
+    current = await ensureRevisions(db, config, repos, found.server, found.machine);
+  } catch (error) {
+    if (error instanceof Installing) {
+      return apiError(reply, 409, "servidor_instalando", "Espere a instalação terminar.");
+    }
+    if (error instanceof WingsUnavailable || error instanceof WingsRejected) {
+      reply.log.warn({ err: error }, "não deu para ler o server.properties para a revisão 1");
+      return machineDown(reply);
+    }
+    throw error;
+  }
+  return run({ ...found, key, current });
+}
+
 export const revisionRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> = async (
   app,
   { db, config },
 ) => {
   app.decorateRequest("user", null);
   app.addHook("preHandler", requireUser(db));
-  const repos = new RevisionRepos(config.revisionsDir);
-
-  /** Acha o servidor e garante a revisão 1; erros viram 404, 409 ou 502. */
-  async function withRevisions<T>(
-    reply: FastifyReply,
-    serverId: string,
-    run: (server: typeof servers.$inferSelect, key: Buffer) => Promise<T>,
-  ): Promise<T | FastifyReply> {
-    const [found] = await db
-      .select({ server: servers, machine: machines })
-      .from(servers)
-      .innerJoin(machines, eq(servers.machineId, machines.id))
-      .where(eq(servers.id, serverId))
-      .limit(1);
-    if (!found) return apiError(reply, 404, "nao_encontrado", "Servidor não encontrado.");
-    const key = config.secretKey;
-    if (!key) return machineDown(reply);
-    try {
-      await ensureRevisions(db, config, repos, found.server, found.machine);
-    } catch (error) {
-      if (error instanceof Installing) {
-        return apiError(reply, 409, "servidor_instalando", "Espere a instalação terminar.");
-      }
-      if (error instanceof WingsUnavailable || error instanceof WingsRejected) {
-        reply.log.warn({ err: error }, "não deu para ler o server.properties para a revisão 1");
-        return machineDown(reply);
-      }
-      throw error;
-    }
-    return run(found.server, key);
-  }
+  const deps = { db, config, repos: new RevisionRepos(config.revisionsDir) };
+  const secretsOf = (key: Buffer, row: RevisionRow) =>
+    openSecrets(key, row.secretsEncrypted, revisionContext(row.serverId, row.number));
+  const findRevision = async (serverId: string, number: number) =>
+    (
+      await db
+        .select()
+        .from(serverRevisions)
+        .where(and(eq(serverRevisions.serverId, serverId), eq(serverRevisions.number, number)))
+    )[0];
 
   app.get(
     "/servers/:serverId/revisions",
@@ -129,7 +168,7 @@ export const revisionRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config 
       },
     },
     async (request, reply) =>
-      withRevisions(reply, request.params.serverId, async (server) => {
+      withRevisions(deps, reply, request.params.serverId, async ({ server }) => {
         const rows = await db
           .select()
           .from(serverRevisions)
@@ -159,16 +198,22 @@ export const revisionRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config 
       },
     },
     async (request, reply) =>
-      withRevisions(reply, request.params.serverId, async (server, key) => {
-        const [row] = await db
-          .select()
-          .from(serverRevisions)
-          .where(
-            and(eq(serverRevisions.serverId, server.id), eq(serverRevisions.number, request.params.number)),
-          );
+      withRevisions(deps, reply, request.params.serverId, async ({ server, key }) => {
+        const row = await findRevision(server.id, request.params.number);
         if (!row) return apiError(reply, 404, "nao_encontrado", "Revisão não encontrada.");
-        const secrets = openSecrets(key, row.secretsEncrypted, revisionContext(server.id, row.number));
-        return { ...summary(row), config: publicConfig(row.config, secrets) };
+        return { ...summary(row), config: publicConfig(row.config, secretsOf(key, row)) };
+      }),
+  );
+
+  // O que muda se o servidor voltar para esta revisão: da atual para ela.
+  app.get(
+    "/servers/:serverId/revisions/:number/diff",
+    { schema: { params: RevisionParams, response: { 200: Comparison, ...Errors } } },
+    async (request, reply) =>
+      withRevisions(deps, reply, request.params.serverId, async ({ server, key, current }) => {
+        const target = await findRevision(server.id, request.params.number);
+        if (!target) return apiError(reply, 404, "nao_encontrado", "Revisão não encontrada.");
+        return compare(current.config, secretsOf(key, current), target.config, secretsOf(key, target));
       }),
   );
 };
