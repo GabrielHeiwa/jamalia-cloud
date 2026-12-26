@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   index,
   integer,
   jsonb,
@@ -96,6 +97,10 @@ export const servers = infra.table(
     diskMb: integer("disk_mb"),
     /** Última revisão que chegou ao servidor (E2-02); null antes da revisão 1. */
     appliedRevision: integer("applied_revision"),
+    /** Revisão que espera a troca do jar terminar; a instalação avisa e ela vira a aplicada. */
+    pendingRevision: integer("pending_revision"),
+    /** Liga de novo quando a troca do jar terminar: o servidor estava ligado ao publicar. */
+    startAfterInstall: boolean("start_after_install").notNull().default(false),
     port: integer("port").notNull(),
     /** Último estado que o Wings informou. */
     state: text("state", { enum: serverStates }).notNull().default("installing"),

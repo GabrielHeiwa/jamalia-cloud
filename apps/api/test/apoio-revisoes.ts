@@ -55,6 +55,10 @@ export const wings = {
   state: "offline",
   calls: [] as string[],
   down: false,
+  /** O servidor fica em "stopping" ao pedir para desligar (para testar o prazo). */
+  stuck: false,
+  /** Caminhos (sem /api/servers/{id}) que respondem 503. */
+  failing: new Set<string>(),
 };
 
 let token = "";
@@ -95,7 +99,12 @@ const wingsServer = createServer((request, response) => {
       wings.disk.set(file, body);
       return response.writeHead(204).end();
     }
+    if (wings.failing.has(path)) return response.writeHead(503).end();
     if (path === "" && request.method === "GET") return json(200, { state: wings.state });
+    if (path === "/power") {
+      const { action } = JSON.parse(body) as { action: string };
+      wings.state = action !== "stop" ? "running" : wings.stuck ? "stopping" : "offline";
+    }
     json(204);
   });
 });
@@ -130,6 +139,8 @@ export interface Harness {
     path: string,
     payload?: object,
   ) => Promise<LightMyRequestResponse>;
+  /** Pedido do Wings ao painel em `/api/remote` + `path`, com o token da máquina. */
+  remote: (method: "GET" | "POST", path: string, payload?: object) => Promise<LightMyRequestResponse>;
 }
 
 /** Banco limpo, dono logado, uma máquina e um servidor 1.21.4 instalado e desligado. */
@@ -139,6 +150,8 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
   wings.state = "offline";
   wings.calls = [];
   wings.down = false;
+  wings.stuck = false;
+  wings.failing = new Set();
   const setupToken = randomBytes(24).toString("hex");
   const config = loadConfig({
     DATABASE_URL: databaseUrl,
@@ -170,6 +183,7 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
   });
   const { machine, wingsConfig } = registered.json();
   token = JSON.parse(/^token: (".*")$/m.exec(wingsConfig)?.[1] ?? '""');
+  const tokenId = JSON.parse(/^token_id: (".*")$/m.exec(wingsConfig)?.[1] ?? '""');
   const [row] = await db
     .insert(servers)
     .values({
@@ -203,5 +217,12 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
       cookies,
       ...(payload ? { payload } : {}),
     });
-  return { app, config, cookies, serverId, rows, api };
+  const remote: Harness["remote"] = (method, path, payload) =>
+    app.inject({
+      method,
+      url: `/api/remote${path}`,
+      headers: { authorization: `Bearer ${tokenId}.${token}` },
+      ...(payload ? { payload } : {}),
+    });
+  return { app, config, cookies, serverId, rows, api, remote };
 }

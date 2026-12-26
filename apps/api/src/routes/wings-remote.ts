@@ -1,11 +1,12 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
-import { and, asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, servers } from "../db/schema.js";
 import { decryptSecret } from "../machines/secret-box.js";
+import { finishReinstall } from "../revisions/apply.js";
 import { INSTALL_IMAGE, INSTALL_SCRIPT, wingsServerConfig } from "../servers/wings.js";
 import { sameSecret } from "./auth.js";
 
@@ -143,7 +144,14 @@ export const wingsRemoteRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Conf
     async (request, reply) => {
       const row = await machineServer(request, request.params.serverId);
       if (!row) return notFound(reply);
-      const state = request.body.successful ? "offline" : "install_failed";
+      const { successful } = request.body;
+      if (row.pendingRevision !== null && request.machine && config.secretKey) {
+        // Troca do jar de uma revisão nova (E2-02); um erro aqui não muda a resposta ao Wings.
+        const target = { server: row, machine: request.machine, key: config.secretKey };
+        await finishReinstall(db, target, successful, request.log);
+        return reply.code(204).send();
+      }
+      const state = successful ? "offline" : "install_failed";
       await db.update(servers).set({ state }).where(eq(servers.id, row.id));
       return reply.code(204).send();
     },
@@ -173,10 +181,25 @@ export const wingsRemoteRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Conf
 
   // O Wings avisa, depois de ligar, que instalações interrompidas não vão terminar.
   app.post("/servers/reset", { config: { rateLimit } }, async (request, reply) => {
+    const installing = and(eq(servers.machineId, machineId(request)), eq(servers.state, "installing"));
     await db
       .update(servers)
       .set({ state: "install_failed" })
-      .where(and(eq(servers.machineId, machineId(request)), eq(servers.state, "installing")));
+      .where(and(installing, isNull(servers.pendingRevision)));
+    // Troca do jar interrompida: o jar antigo ficou, o servidor volta para a revisão aplicada.
+    const swaps = await db
+      .select()
+      .from(servers)
+      .where(and(installing, isNotNull(servers.pendingRevision)));
+    for (const row of swaps) {
+      if (!request.machine || !config.secretKey) break;
+      await finishReinstall(
+        db,
+        { server: row, machine: request.machine, key: config.secretKey },
+        false,
+        request.log,
+      );
+    }
     return reply.code(204).send();
   });
 };
