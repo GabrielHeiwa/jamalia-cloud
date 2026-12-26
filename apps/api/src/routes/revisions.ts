@@ -43,7 +43,7 @@ export const ServerConfig = Type.Object({
     }),
   ),
 });
-const RevisionSummary = Type.Object({
+export const RevisionSummary = Type.Object({
   number: Type.Integer(),
   createdAt: Type.String(),
   author: Nullable(Type.String()),
