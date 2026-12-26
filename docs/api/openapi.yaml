@@ -418,13 +418,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [path, entries]
+                required: [path, entries, managed]
                 properties:
                   path: { type: string, description: "Pasta listada; `/` é a raiz" }
                   entries: { type: array, items: { $ref: "#/components/schemas/FileEntry" } }
                   managed:
                     type: array
-                    x-status: planejado
                     description: |
                       Arquivos desta pasta que o painel controla: abrem só para leitura, com o aviso
                       de onde editar. Hoje: `/server.properties`, editado pelas configurações.
@@ -442,8 +441,8 @@ paths:
       tags: [Arquivos]
       summary: Lê um arquivo de texto para editar
       description: |
-        Planejado (revisões): no `/server.properties`, as senhas (como `rcon.password`)
-        voltam como `********`. O download devolve o arquivo como está na máquina.
+        No `/server.properties` da raiz, as senhas (como `rcon.password`) voltam como
+        `********`. O download devolve o arquivo como está na máquina.
       x-status: implementado
       responses:
         "200": { description: Conteúdo em UTF-8, content: { text/plain: { schema: { type: string } } } }

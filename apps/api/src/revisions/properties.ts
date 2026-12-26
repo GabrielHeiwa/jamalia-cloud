@@ -40,6 +40,26 @@ export function parseProperties(text: string): Record<string, string> {
 export const encode = (value: string) =>
   value.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/^ /, "\\ ");
 
+/** O server.properties para a tela, com o valor das senhas trocado por `********`. */
+export function maskSecrets(text: string): string {
+  let hiding = false;
+  return text
+    .split("\n")
+    .flatMap((line) => {
+      // Linha que termina em barra invertida continua o valor na de baixo: some junto com a senha.
+      const continues = /(^|[^\\])(\\\\)*\\\r?$/.test(line);
+      if (hiding) {
+        hiding = continues;
+        return [];
+      }
+      const key = entry(line.replace(/\r$/, ""))?.[0];
+      if (!key || !isSecretKey(key)) return [line];
+      hiding = continues;
+      return [`${key}=********${line.endsWith("\r") ? "\r" : ""}`];
+    })
+    .join("\n");
+}
+
 /** Separa o arquivo em chaves da revisão e senhas, sem as chaves que o painel controla. */
 export function splitProperties(text: string) {
   const properties: Record<string, string> = {};
