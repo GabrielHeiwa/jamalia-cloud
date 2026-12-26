@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RevisionConfig } from "../src/db/schema.js";
 import { ApplyFailed, type ApplyOptions, applyRevision } from "../src/revisions/apply.js";
 import { RevisionRepos } from "../src/revisions/git.js";
@@ -136,6 +136,9 @@ describe("aplicar uma revisão no servidor (E2-02)", () => {
       pendingRevision: null,
       startAfterInstall: false,
     });
+    // O Wings só deixa de estar instalando depois da resposta: o pedido de ligar vem depois.
+    wings.installing = false;
+    await vi.waitFor(() => expect(wings.state).toBe("running"), { timeout: 3000 });
     expect(powers()).toEqual(['POST /power {"action":"start"}']);
   });
 

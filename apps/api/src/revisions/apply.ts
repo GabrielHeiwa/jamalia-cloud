@@ -168,7 +168,7 @@ async function revision(db: Db, serverId: string, number: number) {
  * A troca do jar terminou (ou foi interrompida). Deu certo: a revisão pendente vira a aplicada.
  * Falhou: a instalação baixa o jar à parte e confere o SHA-256 antes de trocar, então o jar
  * antigo ficou; as colunas e o server.properties voltam para a revisão aplicada.
- * Em ambos, liga de novo se o servidor estava ligado ao publicar.
+ * Em ambos, liga de novo se o servidor estava ligado ao publicar (depois de responder ao Wings).
  */
 export async function finishReinstall(
   db: Db,
@@ -203,10 +203,23 @@ export async function finishReinstall(
       }
     }
   }
-  if (!server.startAfterInstall) return;
-  try {
-    await power(target, "start");
-  } catch (error) {
-    log.warn({ err: error, server: server.id }, "não deu para ligar o servidor depois da troca do jar");
+  if (server.startAfterInstall) void startWhenFree(target, log);
+}
+
+/**
+ * Liga o servidor depois da troca do jar. O Wings só sai de "instalando" depois de receber a
+ * resposta do aviso de instalação, e até lá aceita o pedido de ligar mas não liga. Por isso
+ * pede de novo enquanto o servidor seguir desligado, por até 30 segundos.
+ */
+async function startWhenFree(target: ApplyTarget, log: FastifyBaseLogger, pollMs = 500, tries = 60) {
+  for (let attempt = 0; attempt < tries; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    try {
+      if ((await liveState(target)) !== "offline") return;
+      await power(target, "start");
+    } catch (error) {
+      log.debug({ err: error, server: target.server.id }, "Wings ainda não ligou o servidor");
+    }
   }
+  log.warn({ server: target.server.id }, "não deu para ligar o servidor depois da troca do jar");
 }

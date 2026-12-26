@@ -59,6 +59,8 @@ export const wings = {
   stuck: false,
   /** Caminhos (sem /api/servers/{id}) que respondem 503. */
   failing: new Set<string>(),
+  /** Como o Wings real: instalando, aceita o pedido de ligar mas não liga. */
+  installing: false,
 };
 
 let token = "";
@@ -101,7 +103,8 @@ const wingsServer = createServer((request, response) => {
     }
     if (wings.failing.has(path)) return response.writeHead(503).end();
     if (path === "" && request.method === "GET") return json(200, { state: wings.state });
-    if (path === "/power") {
+    if (path === "/reinstall") wings.installing = true;
+    if (path === "/power" && !wings.installing) {
       const { action } = JSON.parse(body) as { action: string };
       wings.state = action !== "stop" ? "running" : wings.stuck ? "stopping" : "offline";
     }
@@ -152,6 +155,7 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
   wings.down = false;
   wings.stuck = false;
   wings.failing = new Set();
+  wings.installing = false;
   const setupToken = randomBytes(24).toString("hex");
   const config = loadConfig({
     DATABASE_URL: databaseUrl,
