@@ -11,7 +11,9 @@ RUN pnpm --filter @jamalia/api build \
   && cp -r apps/api/dist apps/api/drizzle /out/
 
 FROM node:26-alpine
-ENV NODE_ENV=production
+# git guarda o histórico das revisões de cada servidor (REVISIONS_DIR, no volume /data).
+RUN apk add --no-cache git && mkdir -p /data/revisions && chown -R node:node /data
+ENV NODE_ENV=production REVISIONS_DIR=/data/revisions
 WORKDIR /app
 COPY --from=build --chown=node:node /out ./
 USER node

@@ -1,5 +1,16 @@
 import { sql } from "drizzle-orm";
-import { index, integer, pgSchema, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  index,
+  integer,
+  jsonb,
+  pgSchema,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 
 export const users = pgTable(
   "users",
@@ -80,6 +91,11 @@ export const servers = infra.table(
     /** Imagem do Java fixada por digest. */
     image: text("image").notNull(),
     memoryMb: integer("memory_mb").notNull(),
+    /** Limites da revisão aplicada; null: vale o padrão da instalação. */
+    cpuPercent: integer("cpu_percent"),
+    diskMb: integer("disk_mb"),
+    /** Última revisão que chegou ao servidor (E2-02); null antes da revisão 1. */
+    appliedRevision: integer("applied_revision"),
     port: integer("port").notNull(),
     /** Último estado que o Wings informou. */
     state: text("state", { enum: serverStates }).notNull().default("installing"),
@@ -90,3 +106,60 @@ export const servers = infra.table(
   },
   (table) => [uniqueIndex("servers_machine_port").on(table.machineId, table.port)],
 );
+
+/** Plugin ou mod de uma revisão. Formato reservado: a lista fica vazia até o E2-10. */
+export interface RevisionPlugin {
+  name: string;
+  version: string;
+  source?: string;
+  sha256?: string;
+}
+
+/** O que uma revisão guarda (E2-03). As senhas ficam fora, cifradas em `secrets`. */
+export interface RevisionConfig {
+  minecraftVersion: string;
+  paperBuild: number;
+  jarUrl: string;
+  jarSha256: string;
+  image: string;
+  memoryMb: number;
+  /** null: vale o limite padrão da instalação (GAME_CPU_PERCENT / GAME_DISK_MB). */
+  cpuPercent: number | null;
+  diskMb: number | null;
+  /** Chaves do server.properties, sem senhas e sem as que o painel controla. */
+  properties: Record<string, string>;
+  plugins: RevisionPlugin[];
+}
+
+export const serverRevisions = infra.table(
+  "server_revisions",
+  {
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => servers.id, { onDelete: "cascade" }),
+    number: integer("number").notNull(),
+    config: jsonb("config").$type<RevisionConfig>().notNull(),
+    /** Senhas do server.properties em JSON, cifradas com SECRET_KEY; null se não há nenhuma. */
+    secretsEncrypted: text("secrets_encrypted"),
+    /** Commit desta revisão no git de revisões do servidor. */
+    commit: text("commit").notNull(),
+    authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
+    /** null na revisão 1 criada a partir do estado do servidor. */
+    authorName: text("author_name"),
+    note: text("note"),
+    restoredFrom: integer("restored_from"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.serverId, table.number] })],
+);
+
+/** E2-01: o rascunho de cada servidor; salvar grava só aqui. */
+export const serverDrafts = infra.table("server_drafts", {
+  serverId: uuid("server_id")
+    .primaryKey()
+    .references(() => servers.id, { onDelete: "cascade" }),
+  config: jsonb("config").$type<RevisionConfig>().notNull(),
+  secretsEncrypted: text("secrets_encrypted"),
+  updatedBy: text("updated_by"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

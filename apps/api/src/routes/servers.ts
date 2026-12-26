@@ -5,6 +5,7 @@ import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, type serverStates, servers } from "../db/schema.js";
+import { RevisionRepos } from "../revisions/git.js";
 import { JAVA_IMAGES, latestBuild, listVersions, PaperUnavailable } from "../servers/paper.js";
 import { portInUse } from "../servers/ports.js";
 import { eulaFile, WingsRejected, WingsUnavailable, wingsFetch } from "../servers/wings.js";
@@ -466,6 +467,10 @@ export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }>
         }
       }
       await db.delete(servers).where(eq(servers.id, server.id));
+      // O histórico de revisões vai junto (no banco, em cascata).
+      await new RevisionRepos(config.revisionsDir)
+        .remove(server.id)
+        .catch((error) => request.log.warn({ err: error }, "não deu para apagar o git de revisões"));
       return reply.code(204).send(null);
     },
   );

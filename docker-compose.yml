@@ -65,6 +65,8 @@ services:
       FIRST_GAME_PORT: ${JAMALIA_FIRST_GAME_PORT:-25565}
       # Endereços do painel no navegador; o console só aceita WebSocket aberto por eles.
       PANEL_ORIGINS: ${JAMALIA_PANEL_ORIGINS:-http://localhost:8120,http://127.0.0.1:8120}
+    # Histórico das revisões: um repositório git por servidor.
+    volumes: ["api-data:/data"]
     networks: [internal]
     # host.docker.internal aponta para esta máquina: é por ele que a API vê as portas em uso.
     extra_hosts: ["host.docker.internal:host-gateway"]
@@ -92,6 +94,9 @@ services:
 volumes:
   postgres-data:
     name: ${JAMALIA_INSTANCE:-jamalia}-postgres-data
+    labels: *labels
+  api-data:
+    name: ${JAMALIA_INSTANCE:-jamalia}-api-data
     labels: *labels
 
 networks:
