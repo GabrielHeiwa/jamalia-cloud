@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { machines, serverDrafts, servers } from "../src/db/schema.js";
 import { db, type Harness, prepare, start, stop, wings } from "./apoio-revisoes.js";
 
@@ -73,6 +73,8 @@ describe("publicar o rascunho (E2-02)", () => {
     expect((await publish({ baseRevision: 2 })).json().error).toBe("servidor_instalando");
     await h.remote("POST", `/servers/${h.serverId}/install`, { successful: true, reinstall: true });
     expect((await h.rows()).server).toMatchObject({ state: "offline", appliedRevision: 2 });
+    wings.installing = false;
+    await vi.waitFor(() => expect(wings.state).toBe("running"), { timeout: 3000 });
     expect(powers()).toEqual(['POST /power {"action":"stop"}', 'POST /power {"action":"start"}']);
     expect(wings.disk.get("world/level.dat")).toBe("mundo");
 
