@@ -1,10 +1,10 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
-import { and, eq, ne, sum } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { machines, type RevisionConfig, serverDrafts, serverRevisions, servers } from "../db/schema.js";
+import { type RevisionConfig, serverDrafts, serverRevisions, servers } from "../db/schema.js";
 import { ApplyFailed, applyRevision } from "../revisions/apply.js";
 import { compare } from "../revisions/compare.js";
 import { HistoryUnavailable, RevisionRepos } from "../revisions/git.js";
@@ -18,6 +18,7 @@ import {
   type Secrets,
   serial,
 } from "../revisions/store.js";
+import { withMachineLocked } from "../servers/memory.js";
 import { requireUser } from "./auth.js";
 import { draftVersion } from "./drafts.js";
 import { apiError, ErrorBody } from "./errors.js";
@@ -97,23 +98,12 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
    * publicações ou repetições ao mesmo tempo não contam a mesma memória livre.
    */
   async function reserve(server: Server, memoryMb: number) {
+    // Ao reduzir, a memória de antes segue reservada pela revisão aplicada até a nova chegar.
     if (memoryMb <= server.memoryMb) return true;
-    return db.transaction(async (tx) => {
-      const [machine] = await tx
-        .select()
-        .from(machines)
-        .where(eq(machines.id, server.machineId))
-        .for("update");
-      if (machine?.memoryTotalMb != null) {
-        const [others] = await tx
-          .select({ total: sum(servers.memoryMb).mapWith(Number) })
-          .from(servers)
-          .where(and(eq(servers.machineId, server.machineId), ne(servers.id, server.id)));
-        if ((others?.total ?? 0) + memoryMb > machine.memoryTotalMb) return false;
-      }
-      await tx.update(servers).set({ memoryMb }).where(eq(servers.id, server.id));
-      return true;
-    });
+    const done = await withMachineLocked(db, server.machineId, memoryMb, server.id, (tx) =>
+      tx.update(servers).set({ memoryMb }).where(eq(servers.id, server.id)),
+    );
+    return done !== "sem_memoria";
   }
 
   /** Aplica `to` a partir da revisão que está no servidor; 502 se a máquina não aceitar. */
