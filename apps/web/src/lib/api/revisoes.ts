@@ -92,6 +92,8 @@ export function revisoes(id: string) {
     diff: (n: number) => request<Preview>(`${base}/revisions/${n}/diff`),
     restore: (n: number, body: { baseRevision: number; version: string; confirmDowngrade: boolean }) =>
       request<Published>(`${base}/revisions/${n}/restore`, { method: "POST", body }),
-    apply: () => request<Published>(`${base}/revisions/apply`, { method: "POST" }),
+    /** `revision` é a pendente que a tela mostra; `version`, a da prévia de um 409 que o dono confirmou. */
+    apply: (body: { revision: number; version?: string }) =>
+      request<Published>(`${base}/revisions/apply`, { method: "POST", body }),
   };
 }

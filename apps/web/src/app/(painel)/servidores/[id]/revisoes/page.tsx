@@ -15,6 +15,14 @@ import css from "./revisoes.module.css";
 const DESATUALIZADA = new Set(["previa_desatualizada", "revisao_desatualizada"]);
 const data = (iso: string) =>
   new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+type PreviaNova = NonNullable<ReturnType<typeof previaNova>>;
+/** Aplicar de novo sem memória livre: diz o que fazer, e a revisão continua pendente. */
+const semMemoria = (err: unknown, n: number) =>
+  err instanceof ApiError && err.code === "memoria_insuficiente"
+    ? new Error(
+        `${err.message} A revisão ${n} continua pendente: diminua a memória de outro servidor desta máquina ou publique uma revisão com menos memória.`,
+      )
+    : err;
 const AJUSTES = ["minecraftVersion", "paperBuild", "memoryMb", "cpuPercent", "diskMb"] as const;
 
 /**
@@ -56,12 +64,19 @@ function Revisoes({
   const { data: dados, error, reload } = useResource(carregar);
   const [aberta, setAberta] = useState<number>();
   const [voltar, setVoltar] = useState<{ n: number; diff: Preview }>();
+  const [repetir, setRepetir] = useState<{ mostrada: number; previa: PreviaNova }>();
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!dados) return <span className="skeleton" aria-busy="true" />;
   const { currentRevision: atual, appliedRevision, revisions, configs } = dados;
   const vista = aberta === undefined ? undefined : configs.get(aberta);
+
+  /** Aplica a revisão que a tela mostra; o número da mensagem é o que a API diz que aplicou. */
+  async function aplicar(alvo: { revision: number; version?: string }) {
+    const p = await r.apply(alvo);
+    return `Revisão ${p.revision.number} aplicada. ${APLICADO[p.applied]}`;
+  }
 
   async function acao(job: () => Promise<string>) {
     setInfo("");
@@ -92,13 +107,13 @@ function Revisoes({
             onClick={() =>
               acao(async () => {
                 try {
-                  return `Revisão ${atual} aplicada. ${APLICADO[(await r.apply()).applied]}`;
+                  return await aplicar({ revision: atual });
                 } catch (err) {
-                  // Aplicar de novo não tem prévia: sem memória livre, diz o que fazer.
-                  if (!(err instanceof ApiError && err.code === "memoria_insuficiente")) throw err;
-                  throw new Error(
-                    `${err.message} A revisão ${atual} continua pendente: diminua a memória de outro servidor desta máquina ou publique uma revisão com menos memória.`,
-                  );
+                  // Outra publicação entrou ou o efeito mudou: nada foi aplicado; a janela mostra a prévia nova.
+                  const agora = previaNova(err);
+                  if (!agora) throw semMemoria(err, atual);
+                  setRepetir({ mostrada: atual, previa: agora });
+                  return "";
                 }
               })
             }
@@ -200,6 +215,40 @@ function Revisoes({
             ))}
           </dl>
         </div>
+      )}
+      {repetir && (
+        <ConfirmarMudancas
+          open
+          title={`Aplicar a revisão ${repetir.previa.baseRevision}?`}
+          comparison={repetir.previa}
+          confirmLabel={`Aplicar a revisão ${repetir.previa.baseRevision}`}
+          onClose={() => setRepetir(undefined)}
+          onConfirm={async () => {
+            const { baseRevision, version, needs } = repetir.previa;
+            let texto: string;
+            try {
+              texto = await aplicar({ revision: baseRevision, version });
+            } catch (err) {
+              const agora = previaNova(err);
+              if (!agora) throw semMemoria(err, baseRevision);
+              setRepetir({ mostrada: baseRevision, previa: agora });
+              await reload();
+              throw new Error(
+                `Algo mudou depois que você abriu esta janela.${efeitoMudou(needs, agora.needs)} Confira a prévia nova e confirme de novo.`,
+              );
+            }
+            setRepetir(undefined);
+            await acao(async () => texto);
+          }}
+        >
+          <p>
+            {repetir.previa.baseRevision === repetir.mostrada
+              ? `O efeito da revisão ${repetir.mostrada} mudou depois da publicação (por exemplo, o arquivo do servidor mudou na máquina).`
+              : `Outra publicação entrou depois que você abriu esta página: a revisão pendente agora é a ${repetir.previa.baseRevision}, não a ${repetir.mostrada}.`}{" "}
+            Nada foi aplicado. Confira o que muda em relação à revisão que está no servidor e confirme para
+            aplicar.
+          </p>
+        </ConfirmarMudancas>
       )}
       {voltar && (
         <ConfirmarMudancas
