@@ -1,10 +1,10 @@
 "use client";
 
-import { CircleAlert, CircleCheck, FilePen } from "lucide-react";
+import { CircleAlert, CircleCheck, FilePen, Plus, X } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import { api, type MinecraftVersion } from "@/lib/api";
-import { type Draft, type DraftInput, revisoes } from "@/lib/api/revisoes";
+import { type Draft, type DraftInput, ehSenha, revisoes } from "@/lib/api/revisoes";
 import { haQuanto, memoria } from "@/lib/formato";
 import { useResource } from "@/lib/use-resource";
 import { Ferramenta } from "../ferramenta";
@@ -12,6 +12,8 @@ import styles from "../servidor.module.css";
 import css from "./configuracoes.module.css";
 
 const MEMORIAS = [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384];
+type Linha = { id: number; key: string; value: string; guardada: boolean };
+let proximo = 0;
 // CPU e disco vão como a API guarda (inteiros, em % e MiB), sem arredondar nem limitar além dela.
 const numero = (valor: string) => (valor.trim() === "" ? null : Number(valor));
 const texto = (valor: number | null) => (valor === null ? "" : String(valor));
@@ -31,21 +33,20 @@ function Formulario({
   const [memory, setMemory] = useState(c.memoryMb);
   const [cpu, setCpu] = useState(texto(c.cpuPercent));
   const [disk, setDisk] = useState(texto(c.diskMb));
+  const [linhas, setLinhas] = useState<Linha[]>(() => [
+    ...Object.entries(c.properties).map(([key, value]) => ({ id: proximo++, key, value, guardada: false })),
+    ...c.secretKeys.map((key) => ({ id: proximo++, key, value: "", guardada: true })),
+  ]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const body: DraftInput = {
-    minecraftVersion: version,
-    memoryMb: memory,
-    cpuPercent: numero(cpu),
-    diskMb: numero(disk),
-    properties: c.properties,
-    secrets: {},
-  };
+  const body = montar(version, memory, cpu, disk, linhas, c.secretKeys);
   // No primeiro desenho, o corpo é o da configuração que chegou.
   const [original] = useState(() => JSON.stringify(body));
   const dirty = JSON.stringify(body) !== original;
   const opcoes = (lista: (string | number)[], atual: string | number) =>
     lista.includes(atual) ? lista : [atual, ...lista];
+  const mudar = (id: number, campo: Partial<Linha>) =>
+    setLinhas((rows) => rows.map((row) => (row.id === id ? { ...row, ...campo } : row)));
 
   return (
     <form
@@ -116,6 +117,56 @@ function Formulario({
           <span className="hint">1 GB = 1024 MiB, 0 = sem limite. Vazio usa o padrão.</span>
         </div>
       </div>
+
+      <fieldset className={css.props}>
+        <legend className="label">server.properties</legend>
+        <p className="hint muted">
+          Porta, endereço e lista de jogadores ficam com o painel. Senhas nunca aparecem: digite só para
+          trocar.
+        </p>
+        {linhas.map((row) => {
+          const senha = row.guardada || ehSenha(row.key);
+          return (
+            <div key={row.id} className={css.prop}>
+              <input
+                className="input mono"
+                aria-label="Chave"
+                value={row.key}
+                readOnly={row.guardada}
+                placeholder="nome-da-chave"
+                onChange={(e) => mudar(row.id, { key: e.target.value })}
+              />
+              <input
+                className="input mono"
+                aria-label={`Valor de ${row.key || "nova chave"}`}
+                type={senha ? "password" : "text"}
+                autoComplete="new-password"
+                value={row.value}
+                placeholder={row.guardada ? "Senha guardada" : ""}
+                onChange={(e) => mudar(row.id, { value: e.target.value })}
+              />
+              <button
+                type="button"
+                className="btn"
+                aria-label={`Remover ${row.key || "nova chave"}`}
+                onClick={() => setLinhas((rows) => rows.filter((r) => r.id !== row.id))}
+              >
+                <X />
+              </button>
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          className={`btn ${css.add}`}
+          onClick={() =>
+            setLinhas((rows) => [...rows, { id: proximo++, key: "", value: "", guardada: false }])
+          }
+        >
+          <Plus />
+          Adicionar chave
+        </button>
+      </fieldset>
       {error && (
         <p className="notice notice-error" role="alert">
           <CircleAlert />
@@ -130,6 +181,34 @@ function Formulario({
       </div>
     </form>
   );
+}
+
+function montar(
+  minecraftVersion: string,
+  memoryMb: number,
+  cpu: string,
+  disk: string,
+  linhas: Linha[],
+  guardadas: string[],
+): DraftInput {
+  const validas = linhas.filter((row) => row.key.trim());
+  const secrets: Record<string, string | null> = {};
+  for (const key of guardadas)
+    if (!validas.some((row) => row.guardada && row.key === key)) secrets[key] = null;
+  const properties: Record<string, string> = {};
+  for (const row of validas) {
+    const key = row.key.trim();
+    if (!row.guardada && !ehSenha(key)) properties[key] = row.value;
+    else if (row.value) secrets[key] = row.value;
+  }
+  return {
+    minecraftVersion,
+    memoryMb,
+    cpuPercent: numero(cpu),
+    diskMb: numero(disk),
+    properties,
+    secrets,
+  };
 }
 
 function Configuracoes({ id }: { id: string }) {
