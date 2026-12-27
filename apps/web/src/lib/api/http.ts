@@ -4,6 +4,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** O corpo inteiro, quando traz mais que o erro (ex.: a prévia nova de um 409). */
+    readonly body?: unknown,
   ) {
     super(message);
   }
@@ -31,7 +33,7 @@ export async function request<T>(
   // 202 de ligar/desligar pode vir sem corpo.
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new ApiError(response.status, data?.error ?? "erro_desconhecido", data?.message ?? OFFLINE);
+    throw new ApiError(response.status, data?.error ?? "erro_desconhecido", data?.message ?? OFFLINE, data);
   }
   return data as T;
 }

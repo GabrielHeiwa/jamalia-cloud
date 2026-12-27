@@ -5,10 +5,10 @@ import { useCallback, useMemo, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import type { ServerState } from "@/lib/api";
 import { ApiError } from "@/lib/api";
-import { type Preview, revisoes, type ServerConfig } from "@/lib/api/revisoes";
+import { type Preview, previaNova, revisoes, type ServerConfig } from "@/lib/api/revisoes";
 import { useResource } from "@/lib/use-resource";
 import { Ferramenta } from "../ferramenta";
-import { APLICADO, ConfirmarMudancas, NOMES, valor } from "../mudancas";
+import { APLICADO, ConfirmarMudancas, efeitoMudou, NOMES, valor } from "../mudancas";
 import styles from "../servidor.module.css";
 import css from "./revisoes.module.css";
 
@@ -47,7 +47,8 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
   }, [r, state]);
   const { data: dados, error, reload } = useResource(carregar);
   const [aberta, setAberta] = useState<number>();
-  const [voltar, setVoltar] = useState<{ n: number; diff: Preview }>();
+  // `base` vem com a prévia de um 409; sem ela, vale a revisão atual da lista.
+  const [voltar, setVoltar] = useState<{ n: number; diff: Preview; base?: number }>();
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
@@ -81,7 +82,17 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
             type="button"
             className="btn"
             onClick={() =>
-              acao(async () => `Revisão ${atual} aplicada. ${APLICADO[(await r.apply()).applied]}`)
+              acao(async () => {
+                try {
+                  return `Revisão ${atual} aplicada. ${APLICADO[(await r.apply()).applied]}`;
+                } catch (err) {
+                  // Aplicar de novo não tem prévia: sem memória livre, diz o que fazer.
+                  if (!(err instanceof ApiError && err.code === "memoria_insuficiente")) throw err;
+                  throw new Error(
+                    `${err.message} A revisão ${atual} continua pendente: diminua a memória de outro servidor desta máquina ou publique uma revisão com menos memória.`,
+                  );
+                }
+              })
             }
           >
             Aplicar de novo
@@ -190,11 +201,20 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
           confirmLabel={`Voltar para a revisão ${voltar.n}`}
           onClose={() => setVoltar(undefined)}
           onConfirm={async (confirmDowngrade) => {
-            const { n, diff } = voltar;
+            const { n, diff, base = atual } = voltar;
             let p: Awaited<ReturnType<typeof r.restore>>;
             try {
-              p = await r.restore(n, { baseRevision: atual, version: diff.version, confirmDowngrade });
+              p = await r.restore(n, { baseRevision: base, version: diff.version, confirmDowngrade });
             } catch (err) {
+              // O efeito mudou e a API mandou a prévia de agora: a janela mostra esta e pede de novo.
+              const agora = previaNova(err);
+              if (agora) {
+                setVoltar({ n, diff: agora, base: agora.baseRevision });
+                await reload();
+                throw new Error(
+                  `Algo mudou depois que você abriu esta janela.${efeitoMudou(diff.needs, agora.needs)} Confira a prévia nova e confirme de novo.`,
+                );
+              }
               if (!(err instanceof ApiError && DESATUALIZADA.has(err.code))) throw err;
               // A prévia mudou (outra revisão foi criada ou aplicada): a janela fica com a nova.
               setVoltar({ n, diff: await r.diff(n) });
