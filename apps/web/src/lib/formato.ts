@@ -8,9 +8,9 @@ export function memoria(mb: number): string {
 }
 
 const inteiro = new Intl.NumberFormat("pt-BR");
-/** Valor exato, para revisões: 4096 → "4 GB"; 1025 → "1.025 MiB". GB só quando é inteiro (1 GB = 1024 MiB). */
+/** Valor exato, sempre em MiB: 1024 → "1.024 MiB (1 GB)"; 1025 → "1.025 MiB". GB só quando é inteiro. */
 export const mibExato = (mb: number) =>
-  mb > 0 && mb % 1024 === 0 ? `${mb / 1024} GB` : `${inteiro.format(mb)} MiB`;
+  `${inteiro.format(mb)} MiB${mb > 0 && mb % 1024 === 0 ? ` (${mb / 1024} GB)` : ""}`;
 
 /** Data ISO → "há instantes", "há 5 minutos", "há 3 horas". Não diz "agora": a máquina pode já estar sem resposta. */
 export function haQuanto(iso?: string | null): string {
