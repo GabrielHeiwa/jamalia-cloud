@@ -60,5 +60,7 @@ wait_http "http://127.0.0.1:$web_port/entrar"
 
 echo "==> Playwright"
 cd apps/web
+# Capturas dos testes do Revisor (QA_OUT): por padrão junto das outras, em test-results.
+mkdir -p "${QA_OUT:=$PWD/test-results}"
 JAMALIA_E2E_URL="http://localhost:$web_port" JAMALIA_E2E_SETUP_TOKEN="$setup_token" \
-  JAMALIA_E2E_WINGS_PORT="$wings_port" pnpm exec playwright test "$@"
+  JAMALIA_E2E_WINGS_PORT="$wings_port" QA_OUT="$QA_OUT" pnpm exec playwright test "$@"
