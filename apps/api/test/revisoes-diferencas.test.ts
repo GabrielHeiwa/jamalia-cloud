@@ -3,9 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { RevisionConfig } from "../src/db/schema.js";
 import { serverRevisions, servers } from "../src/db/schema.js";
 import { compare, compareVersions } from "../src/revisions/compare.js";
-import { RevisionRepos } from "../src/revisions/git.js";
-import { addRevision, latestRevision, serial } from "../src/revisions/store.js";
-import { db, type Harness, prepare, start, stop } from "./apoio-revisoes.js";
+import { db, type Harness, nextRevision, prepare, start, stop } from "./apoio-revisoes.js";
 
 const BASE: RevisionConfig = {
   minecraftVersion: "1.21.4",
@@ -112,21 +110,7 @@ describe("diferenças de uma revisão (E2-04)", () => {
   it("mostra o que muda da revisão atual para a escolhida, sem o valor das senhas", async () => {
     h = await prepare(PROPERTIES);
     await h.api("GET", "/revisions");
-    const repos = new RevisionRepos(h.config.revisionsDir);
-    const key = h.config.secretKey ?? Buffer.alloc(0);
-    await serial(h.serverId, async () => {
-      const first = await latestRevision(db, h.serverId);
-      if (!first) throw new Error("sem revisão 1");
-      await addRevision(db, repos, key, h.serverId, {
-        config: { ...first.config, memoryMb: 4096, properties: { motd: "Outro" } },
-        secrets: {},
-        authorId: null,
-        authorName: "dono",
-        note: null,
-        restoredFrom: null,
-        message: "teste",
-      });
-    });
+    await nextRevision(h, { memoryMb: 4096, properties: { motd: "Outro" } });
     // A revisão 2 foi publicada e chegou ao servidor.
     await db.update(servers).set({ appliedRevision: 2 }).where(eq(servers.id, h.serverId));
     const diff = await h.api("GET", "/revisions/1/diff");
@@ -152,22 +136,12 @@ describe("diferenças de uma revisão (E2-04)", () => {
   it("depois de uma publicação que não chegou ao servidor, o efeito inclui o pendente", async () => {
     h = await prepare("motd=Oi\nrcon.password=parte\\\n    MARCA-FINAL\n");
     await h.api("GET", "/revisions");
-    const repos = new RevisionRepos(h.config.revisionsDir);
-    const key = h.config.secretKey ?? Buffer.alloc(0);
-    // A revisão 2 trocou a memória, mas a publicação falhou: o servidor segue na revisão 1.
-    await serial(h.serverId, async () => {
-      const first = await latestRevision(db, h.serverId);
-      if (!first) throw new Error("sem revisão 1");
-      await addRevision(db, repos, key, h.serverId, {
-        config: { ...first.config, memoryMb: 4096, properties: { motd: "Oi" } },
-        secrets: { "rcon.password": "parteMARCA-FINAL" },
-        authorId: null,
-        authorName: "dono",
-        note: null,
-        restoredFrom: null,
-        message: "teste",
-      });
-    });
+    // A revisão 2 trocou a memória; primeiro ela chega ao servidor, depois não.
+    await nextRevision(
+      h,
+      { memoryMb: 4096, properties: { motd: "Oi" } },
+      { "rcon.password": "parteMARCA-FINAL" },
+    );
     await db.update(servers).set({ appliedRevision: 2 }).where(eq(servers.id, h.serverId));
     const before = (await h.api("GET", "/revisions/2/diff")).json();
     expect(before).toMatchObject({ changes: [], needs: "nothing", reasons: [] });
