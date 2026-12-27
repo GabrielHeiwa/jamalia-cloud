@@ -15,7 +15,7 @@ test("salvar e descartar o rascunho sem mudar o servidor", async ({ page }) => {
   await configuracoes(page);
   await expect(page.getByText("Nada novo para salvar.")).toBeVisible();
   await fotos(page, "21-configuracoes");
-  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await page.getByLabel("Memória").selectOption({ label: "6.144 MiB (6 GB)" });
   await page.getByLabel("Limite de CPU, em % (opcional)").fill("150");
   await expect(page.getByText("Salvar não muda o servidor.")).toBeVisible();
   await botao(page, "Salvar rascunho").click();
@@ -38,7 +38,7 @@ async function publicar(page: Page, fotografar = false) {
   const senha = page.getByLabel("Valor de rcon.password");
   await expect(senha).toHaveValue("");
   await expect(senha).toHaveAttribute("type", "password");
-  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await page.getByLabel("Memória").selectOption({ label: "6.144 MiB (6 GB)" });
   await page.getByLabel("Valor de max-players").fill("12");
   await senha.fill("senha-nova-do-rcon");
   if (fotografar) await fotos(page, "23-propriedades");
@@ -50,7 +50,7 @@ async function publicar(page: Page, fotografar = false) {
   const dialogo = page.getByRole("dialog");
   await expect(dialogo.getByRole("heading", { name: "Publicar o rascunho?" })).toBeVisible();
   for (const linha of [
-    /Memória\s*4 GB\s*6 GB/,
+    /Memória\s*4\.096 MiB \(4 GB\)\s*6\.144 MiB \(6 GB\)/,
     /max-players\s*20\s*12/,
     /rcon\.password\s*Senha guardada\s*Senha trocada/,
   ])
@@ -91,7 +91,7 @@ test("voltar para uma revisão sem mexer no mundo", async ({ page }) => {
   const dialogo = page.getByRole("dialog");
   await expect(dialogo.getByRole("heading", { name: "Voltar para a revisão 1?" })).toBeVisible();
   await expect(dialogo).toContainText("O mundo e os arquivos do jogo não mudam");
-  await expect(dialogo.getByRole("row", { name: /Memória\s*6 GB\s*4 GB/ })).toBeVisible();
+  await expect(dialogo.getByRole("row", { name: /Memória\s*6\.144 MiB \(6 GB\)\s*4\.096 MiB \(4 GB\)/ })).toBeVisible();
   await fotos(page, "26-voltar");
   await dialogo.getByRole("button", { name: "Voltar para a revisão 1" }).click();
   await expect(page.getByText("Pronto: a revisão 3 usa as configurações da revisão 1.")).toBeVisible();
@@ -101,7 +101,7 @@ test("voltar para uma revisão sem mexer no mundo", async ({ page }) => {
 
 test("revisão que não chegou ao servidor e aplicar de novo", async ({ page }) => {
   await configuracoes(page, { maquinaFora: true });
-  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await page.getByLabel("Memória").selectOption({ label: "6.144 MiB (6 GB)" });
   await botao(page, "Salvar rascunho").click();
   await botao(page, "Publicar").click();
   await page.getByRole("dialog").getByRole("button", { name: "Publicar" }).click();
@@ -164,7 +164,7 @@ test("aceita os limites da API, como 125% de CPU e 1536 MiB de disco", async ({ 
   await page.getByRole("link", { name: "Configurações" }).click();
   const [cpu, disco] = [page.getByLabel(/Limite de CPU/), page.getByLabel(/Limite de disco/)];
   await expect(cpu).toHaveValue("125");
-  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await page.getByLabel("Memória").selectOption({ label: "6.144 MiB (6 GB)" });
   await botao(page, "Salvar rascunho").click();
   await expect(page.getByText("Rascunho salvo.", { exact: true })).toBeVisible();
   await cpu.fill("135");
@@ -218,12 +218,12 @@ test("rascunho que muda com a janela aberta pede nova confirmação", async ({ p
   await abrir(page);
   const falso = await revisoesFalsas(page);
   await page.getByRole("link", { name: "Configurações" }).click();
-  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await page.getByLabel("Memória").selectOption({ label: "6.144 MiB (6 GB)" });
   await botao(page, "Salvar rascunho").click();
   await expect(page.getByText(/Há um rascunho salvo .* com 1 mudança\./)).toBeVisible();
   await botao(page, "Publicar").click();
   const dialogo = page.getByRole("dialog");
-  await expect(dialogo.getByRole("row", { name: /Memória\s*4 GB\s*6 GB/ })).toBeVisible();
+  await expect(dialogo.getByRole("row", { name: /Memória\s*4\.096 MiB \(4 GB\)\s*6\.144 MiB \(6 GB\)/ })).toBeVisible();
   await expect(dialogo.getByRole("row", { name: /Limite de CPU/ })).toHaveCount(0);
 
   falso.editarPorFora({ memoryMb: 6144, cpuPercent: 170 });
@@ -287,7 +287,7 @@ test("voltar com prévia velha mostra a nova e pede nova confirmação", async (
   await abrir(page);
   const falso = await revisoesFalsas(page, { maquinaFora: true });
   await page.getByRole("link", { name: "Configurações" }).click();
-  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await page.getByLabel("Memória").selectOption({ label: "6.144 MiB (6 GB)" });
   await botao(page, "Salvar rascunho").click();
   await botao(page, "Publicar").click();
   await page.getByRole("dialog").getByRole("button", { name: "Publicar" }).click();
@@ -302,7 +302,7 @@ test("voltar com prévia velha mostra a nova e pede nova confirmação", async (
   await linha(1).getByRole("button", { name: "Ver" }).click();
   await botao(page, "Voltar para esta").click();
   const dialogo = page.getByRole("dialog");
-  await expect(dialogo.getByRole("row", { name: /Memória\s*6 GB\s*4 GB/ })).toBeVisible();
+  await expect(dialogo.getByRole("row", { name: /Memória\s*6\.144 MiB \(6 GB\)\s*4\.096 MiB \(4 GB\)/ })).toBeVisible();
   falso.aplicarPorFora();
   await dialogo.getByRole("button", { name: "Voltar para a revisão 1" }).click();
   await expect(dialogo.getByText("Algo mudou depois que você abriu esta janela.")).toBeVisible();
