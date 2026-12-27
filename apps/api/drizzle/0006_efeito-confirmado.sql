@@ -1,0 +1,1 @@
+ALTER TABLE "infra"."server_revisions" ADD COLUMN "confirmed_needs" text;

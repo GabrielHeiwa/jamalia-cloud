@@ -1,12 +1,12 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
-import { and, eq, ne, sum } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { machines, type RevisionConfig, serverDrafts, serverRevisions, servers } from "../db/schema.js";
+import { type RevisionConfig, serverDrafts, serverRevisions, servers } from "../db/schema.js";
 import { ApplyFailed, applyRevision } from "../revisions/apply.js";
-import { compare } from "../revisions/compare.js";
+import { compare, fingerprint, heavier, type Needs } from "../revisions/compare.js";
 import { HistoryUnavailable, RevisionRepos } from "../revisions/git.js";
 import {
   addRevision,
@@ -18,6 +18,7 @@ import {
   type Secrets,
   serial,
 } from "../revisions/store.js";
+import { withMachineLocked } from "../servers/memory.js";
 import { requireUser } from "./auth.js";
 import { draftVersion } from "./drafts.js";
 import { apiError, ErrorBody } from "./errors.js";
@@ -29,8 +30,11 @@ import {
   type RevisionTarget,
   restoreVersion,
   summary,
+  Unread,
+  withDisk,
   withRevisions,
 } from "./revisions.js";
+import { machineDown } from "./servers.js";
 
 const Params = Type.Object({ serverId: Type.String({ format: "uuid" }) });
 const RevisionParams = Type.Object({ ...Params.properties, number: Type.Integer({ minimum: 1 }) });
@@ -43,6 +47,12 @@ const Base = {
   version: Type.String({ maxLength: 100 }),
   confirmDowngrade: Type.Boolean({ default: false }),
 };
+const Retry = Type.Object({
+  /** A revisão pendente que a tela mostra. */
+  revision: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** A `version` da prévia de um 409 `previa_desatualizada` que o dono confirmou. */
+  version: Type.Optional(Type.String({ maxLength: 100 })),
+});
 // Sem caracteres de controle: o NUL nem cabe no banco, e a nota vira a mensagem do commit.
 const Note = Type.String({ maxLength: 200, pattern: "^[^\\x00-\\x1f\\x7f]*$" });
 const Errors = { 401: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody };
@@ -97,31 +107,36 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
    * publicações ou repetições ao mesmo tempo não contam a mesma memória livre.
    */
   async function reserve(server: Server, memoryMb: number) {
+    // Ao reduzir, a memória de antes segue reservada pela revisão aplicada até a nova chegar.
     if (memoryMb <= server.memoryMb) return true;
-    return db.transaction(async (tx) => {
-      const [machine] = await tx
-        .select()
-        .from(machines)
-        .where(eq(machines.id, server.machineId))
-        .for("update");
-      if (machine?.memoryTotalMb != null) {
-        const [others] = await tx
-          .select({ total: sum(servers.memoryMb).mapWith(Number) })
-          .from(servers)
-          .where(and(eq(servers.machineId, server.machineId), ne(servers.id, server.id)));
-        if ((others?.total ?? 0) + memoryMb > machine.memoryTotalMb) return false;
-      }
-      await tx.update(servers).set({ memoryMb }).where(eq(servers.id, server.id));
-      return true;
-    });
+    const done = await withMachineLocked(db, server.machineId, memoryMb, server.id, (tx) =>
+      tx.update(servers).set({ memoryMb }).where(eq(servers.id, server.id)),
+    );
+    return done !== "sem_memoria";
   }
+  const unread = (error: unknown) => (error instanceof Unread ? error : Promise.reject(error));
+  const notRead = (reply: FastifyReply, error: Unread) => {
+    reply.log.warn({ err: error }, "não deu para ler o server.properties ao confirmar");
+    return machineDown(reply);
+  };
+  const stale = (reply: FastifyReply, message: string, preview: unknown) =>
+    reply.code(409).send({ error: "previa_desatualizada", message, preview });
 
-  /** Aplica `to` a partir da revisão que está no servidor; 502 se a máquina não aceitar. */
-  async function apply(reply: FastifyReply, target: RevisionTarget, to: RevisionRow, status: number) {
+  /**
+   * Aplica `to` a partir da revisão que está no servidor, sem passar do efeito `allowed` que o
+   * dono confirmou; 502 se a máquina não aceitar.
+   */
+  async function apply(
+    reply: FastifyReply,
+    target: RevisionTarget,
+    to: RevisionRow,
+    status: number,
+    allowed: Needs,
+  ) {
     const server = (await fresh(target.server.id)) ?? target.server;
     const from = (server.appliedRevision && (await findRevision(server.id, server.appliedRevision))) || to;
     try {
-      const applied = await applyRevision(db, { ...target, server }, from, to);
+      const applied = await applyRevision(db, { ...target, server }, from, to, { allowed });
       return reply.code(status).send({ revision: summary(to), applied });
     } catch (error) {
       if (!(error instanceof ApplyFailed)) throw error;
@@ -145,10 +160,11 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
       return apiError(reply, 409, "revisao_desatualizada", `A revisão ${current.number} entrou antes.`);
     }
     // A prévia é refeita aqui, lendo o disco: se o efeito mudou, nada é criado e a tela confirma de novo.
-    const preview = await input.preview({ ...target, server, current });
+    // Sem a leitura, também nada é criado: o efeito confirmado pode não ser o que aplicar faria.
+    const preview = await input.preview({ ...target, server, current }).catch(unread);
+    if (preview instanceof Unread) return notRead(reply, preview);
     if (preview.version !== input.version) {
-      const message = "Algo mudou depois da prévia. Veja de novo.";
-      return reply.code(409).send({ error: "previa_desatualizada", message, preview });
+      return stale(reply, "Algo mudou depois da prévia. Veja de novo.", preview);
     }
     const { needs } = compare(current.config, secretsOf(key, current), input.config, input.secrets);
     if (needs === "nothing") {
@@ -170,13 +186,25 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
       note: input.note,
       restoredFrom: input.restoredFrom,
       message: input.message,
+      confirmedNeeds: preview.needs,
     }).catch(async (error: unknown) => {
       await giveBack();
       return error instanceof HistoryUnavailable ? error : Promise.reject(error);
     });
     if (row instanceof HistoryUnavailable) return historyDown(reply, row);
     await input.after?.();
-    return apply(reply, target, row, 201);
+    return apply(reply, target, row, 201, preview.needs);
+  }
+
+  /** A prévia de aplicar de novo: da revisão que está no servidor para a pendente, com o disco. */
+  async function retryPreview(target: RevisionTarget, from: RevisionRow) {
+    const { key, current } = target;
+    const secrets = secretsOf(key, current);
+    const direct = compare(from.config, secretsOf(key, from), current.config, secrets);
+    const options = { strict: true, always: true };
+    const effect = await withDisk(db, target, direct, current.config, secrets, options);
+    const version = fingerprint("repetir", current.number, from.number, effect.needs);
+    return { ...effect, baseRevision: current.number, version };
   }
 
   app.post(
@@ -205,6 +233,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
                 draft.config,
                 secrets,
                 draftVersion(now.current, now.server.appliedRevision, draft),
+                true,
               ),
             config: draft.config,
             secrets,
@@ -217,10 +246,21 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
       ),
   );
 
-  // A revisão atual não chegou ao servidor (máquina fora do ar ao publicar): tenta de novo.
+  // A revisão atual não chegou ao servidor (máquina fora do ar ao publicar): tenta de novo, só a
+  // revisão que a tela mostra (`revision`) e só com o efeito que o dono confirmou.
   app.post(
     "/servers/:serverId/revisions/apply",
-    { schema: { params: Params, response: { 200: Published, ...Errors } } },
+    {
+      schema: {
+        params: Params,
+        body: Retry,
+        response: { 200: Published, ...Errors, 409: Stale },
+      },
+      // O corpo é opcional: sem ele, vale o efeito confirmado ao publicar ou voltar.
+      preValidation: async (request) => {
+        request.body ??= {};
+      },
+    },
     async (request, reply) =>
       withRevisions(deps, reply, request.params.serverId, (target) =>
         serial(target.server.id, async () => {
@@ -230,9 +270,31 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
           if (server.appliedRevision === current.number) {
             return apiError(reply, 409, "ja_aplicada", "A revisão atual já está no servidor.");
           }
+          const { revision, version } = request.body;
+          const from =
+            (server.appliedRevision && (await findRevision(server.id, server.appliedRevision))) || current;
+          const preview = await retryPreview({ ...target, server, current }, from).catch(unread);
+          if (preview instanceof Unread) return notRead(reply, preview);
+          if (revision !== undefined && revision !== current.number) {
+            return stale(reply, `A revisão pendente agora é a ${current.number}. Veja de novo.`, preview);
+          }
+          // Sem `version`, vale o efeito confirmado ao publicar ou voltar; com ela, o da prévia de um 409.
+          const changed =
+            version === undefined
+              ? heavier(preview.needs, current.confirmedNeeds ?? "nothing")
+              : version !== preview.version;
+          if (changed) return stale(reply, "O efeito mudou desde a confirmação. Veja de novo.", preview);
           // A memória livre pode ter acabado desde a publicação: confere e reserva de novo.
           if (!(await reserve(server, current.config.memoryMb))) return noMemory(reply);
-          return apply(reply, target, current, 200);
+          if (version !== undefined) {
+            await db
+              .update(serverRevisions)
+              .set({ confirmedNeeds: preview.needs })
+              .where(
+                and(eq(serverRevisions.serverId, server.id), eq(serverRevisions.number, current.number)),
+              );
+          }
+          return apply(reply, target, current, 200, preview.needs);
         }),
       ),
   );
@@ -264,6 +326,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
                 old.config,
                 secretsOf(now.key, old),
                 await restoreVersion(db, number, now.current, now.server.appliedRevision),
+                true,
               ),
             config: old.config,
             secrets: secretsOf(target.key, old),

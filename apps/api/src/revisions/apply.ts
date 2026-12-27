@@ -3,7 +3,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Db } from "../db/client.js";
 import { type machines, type RevisionConfig, serverRevisions, servers } from "../db/schema.js";
 import { type WingsCall, WingsRejected, WingsUnavailable, wingsFetch } from "../servers/wings.js";
-import { compare, type Needs } from "./compare.js";
+import { compare, heavier, type Needs } from "./compare.js";
 import { mergeProperties, parseProperties } from "./properties.js";
 import { openSecrets, type RevisionRow, revisionContext, serial } from "./store.js";
 
@@ -15,6 +15,8 @@ export type Applied = "next_start" | "live" | "restarted" | "reinstalling";
 
 /** A revisão existe, mas a máquina não aceitou aplicar. `appliedRevision` fica na anterior. */
 export class ApplyFailed extends Error {}
+/** O arquivo da máquina mudou e aplicar faria mais que o confirmado: nada foi aplicado. */
+export class EffectChanged extends ApplyFailed {}
 
 export interface ApplyTarget {
   server: ServerRow;
@@ -27,10 +29,12 @@ export interface ApplyOptions {
   pollMs?: number;
   stopTimeoutMs?: number;
   restartTimeoutMs?: number;
+  /** O efeito que o dono confirmou: se aplicar pedir mais, nada muda (`EffectChanged`). */
+  allowed?: Needs;
 }
 
 /** Prazos padrão; os testes encurtam. O Paper leva de segundos a um minuto para ligar. */
-export const applyDefaults: Required<ApplyOptions> = {
+export const applyDefaults: Required<Omit<ApplyOptions, "allowed">> = {
   pollMs: 1000,
   stopTimeoutMs: 90_000,
   restartTimeoutMs: 180_000,
@@ -102,8 +106,14 @@ async function knownKeys(db: Db, target: ApplyTarget) {
  * painel controla e as que nenhuma revisão conhece ficam. Guarda em `undo` o texto de antes,
  * lê de novo e confere: nenhuma chave diferente e nenhuma a mais.
  */
-async function writeProperties(target: ApplyTarget, known: string[], to: RevisionRow, undo: Undo = {}) {
-  const text = await readProperties(target);
+async function writeProperties(
+  target: ApplyTarget,
+  known: string[],
+  to: RevisionRow,
+  undo: Undo = {},
+  read?: string,
+) {
+  const text = read ?? (await readProperties(target));
   const wanted = { ...to.config.properties, ...secretsOf(target, to) };
   const { set, remove } = plan(text, known, wanted);
   if (!Object.keys(set).length && !remove.length) return false;
@@ -219,12 +229,20 @@ export async function applyRevision(
   const call = wings(target);
   const { needs: changed } = compare(from.config, secretsOf(target, from), to.config, secretsOf(target, to));
   const byId = eq(servers.id, server.id);
-  await db.update(servers).set(columnsOf(to.config)).where(byId);
   const undo: Undo = {};
   try {
     // Confere o arquivo mesmo sem mudança na revisão: uma falha antes pode ter deixado outro.
-    const wrote = await writeProperties(target, await knownKeys(db, target), to, undo);
-    const needs = withRewrite(changed, wrote);
+    // Ele é lido antes de mudar qualquer coisa: sem a leitura, ou com um efeito mais forte que o
+    // confirmado, nada muda no servidor.
+    const known = await knownKeys(db, target);
+    const text = await readProperties(target);
+    const { set, remove } = plan(text, known, { ...to.config.properties, ...secretsOf(target, to) });
+    const needs = withRewrite(changed, Object.keys(set).length > 0 || remove.length > 0);
+    if (options.allowed && heavier(needs, options.allowed)) {
+      throw new EffectChanged(`A revisão ${to.number} pede ${needs}; o confirmado foi ${options.allowed}.`);
+    }
+    await db.update(servers).set(columnsOf(to.config)).where(byId);
+    await writeProperties(target, known, to, undo, text);
     await call("/sync", { method: "POST" });
     const applied: Applied = needs === "restart" ? await restart(target, options) : "live";
     if (needs === "reinstall") {

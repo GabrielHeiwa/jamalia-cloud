@@ -8,6 +8,7 @@ import type { Db } from "../db/client.js";
 import { machines, servers } from "../db/schema.js";
 import { decryptSecret, encryptSecret } from "../machines/secret-box.js";
 import { wingsConfigYaml } from "../machines/wings-config.js";
+import { applied, heldMb, withApplied } from "../servers/memory.js";
 import { requireUser } from "./auth.js";
 import { apiError, ErrorBody } from "./errors.js";
 
@@ -85,15 +86,16 @@ export const machineRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
   app.decorateRequest("user", null);
   app.addHook("preHandler", requireUser(db));
 
-  /** Memória reservada (soma dos limites) e quantidade de servidores, por máquina. */
+  /** Memória reservada (a mesma conta de criar e publicar) e quantidade de servidores, por máquina. */
   async function usageByMachine(machineId?: string) {
     const rows = await db
       .select({
         machineId: servers.machineId,
-        memoryReservedMb: sum(servers.memoryMb).mapWith(Number),
+        memoryReservedMb: sum(heldMb).mapWith(Number),
         serverCount: count(),
       })
       .from(servers)
+      .leftJoin(applied, withApplied)
       .where(machineId ? eq(servers.machineId, machineId) : undefined)
       .groupBy(servers.machineId);
     return new Map(rows.map((row) => [row.machineId, row]));

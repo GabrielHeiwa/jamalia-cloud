@@ -43,6 +43,13 @@
       "when": 1798343638152,
       "tag": "0005_versao-do-rascunho",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798395127761,
+      "tag": "0006_efeito-confirmado",
+      "breakpoints": true
     }
   ]
 }
