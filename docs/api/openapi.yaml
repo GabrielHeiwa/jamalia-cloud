@@ -277,6 +277,12 @@ paths:
         `JAMALIA_INSTANCE` do `.env`) e `io.jamalia.server` (o id do servidor). O nome do container
         é o id do servidor, sem prefixo: o Wings 1.0.0 usa esse id como nome e não tem opção de
         prefixo. Para achar os containers de uma instalação, filtre pelas duas primeiras labels.
+
+        A memória livre é conferida com a máquina travada no banco, a mesma trava de publicar,
+        voltar e aplicar de novo, e o servidor entra no banco dentro dela: uma publicação ao
+        mesmo tempo não conta a mesma memória livre. A conta é a mesma das revisões: cada
+        servidor reserva o maior valor entre a memória da revisão aplicada e a de uma mudança
+        que ainda não terminou.
       x-status: implementado
       requestBody:
         required: true
@@ -678,12 +684,19 @@ paths:
         máquina. Se o efeito mudou desde a prévia que o dono viu (por exemplo, a prévia disse
         `live` e agora o arquivo no disco tem uma diferença que exige reiniciar), não cria nem
         aplica nada: responde 409 `previa_desatualizada` com a prévia nova em `preview`. A tela
-        mostra essa prévia e pede para confirmar de novo, mandando a `version` nova.
+        mostra essa prévia e pede para confirmar de novo, mandando a `version` nova. Se a
+        máquina não responder a essa leitura, a API não cria nem aplica nada: responde 502
+        `maquina_indisponivel`. A API nunca faz um efeito mais forte que o confirmado: se, ao
+        aplicar, o arquivo pedir mais (por exemplo, reiniciar numa prévia `live`), ela para
+        antes de escrever no servidor e responde 502 `revisao_nao_aplicada`; aplicar de novo
+        mostra a prévia nova.
 
         A memória é conferida e reservada de uma vez, com a máquina travada no banco: duas
         publicações ao mesmo tempo na mesma máquina não ficam com a mesma memória livre, e a
-        segunda recebe `memoria_insuficiente`. Se aplicar falhar, a reserva volta para a da
-        revisão aplicada.
+        segunda recebe `memoria_insuficiente`. Até a revisão ser confirmada no servidor
+        (inclusive durante a troca do jar), o servidor reserva o maior valor entre a memória
+        da revisão aplicada e a da nova: uma redução que falha não libera memória para outro
+        servidor antes da hora. Se aplicar falhar, a reserva volta para a da revisão aplicada.
 
         Se a máquina parar de responder depois de criar a revisão, a resposta é 502
         `revisao_nao_aplicada`: a revisão existe, `appliedRevision` fica na anterior, o
@@ -737,16 +750,42 @@ paths:
       tags: [Revisões]
       summary: Aplica de novo a revisão atual quando ela não chegou ao servidor
       description: |
+        Aplica só a revisão que a tela mostra, com o efeito que o dono confirmou:
+        - `revision` é a revisão pendente que a tela mostra (o `currentRevision` do
+          histórico). Se ela já não é a pendente (outra publicação entrou, em outra aba, por
+          exemplo), a API não aplica nada e responde 409 `previa_desatualizada` com a prévia
+          da pendente de agora em `preview` (`preview.baseRevision` é o número dela).
+        - A API refaz a prévia da pendência (da revisão aplicada para a pendente), lendo o
+          `server.properties` da máquina. Sem `version`, compara com o efeito confirmado ao
+          publicar ou voltar; com `version`, compara com a prévia que o dono confirmou numa
+          resposta 409. Se o efeito ficou mais forte (por exemplo, `live` virou `restart`
+          porque o arquivo mudou no disco), responde 409 `previa_desatualizada` com a prévia
+          nova e não aplica nada; a tela mostra e, se o dono confirmar, manda a `version` dela.
+        - Se a máquina não responder à leitura do arquivo, não aplica nada: 502
+          `maquina_indisponivel`.
+
+        A tela manda sempre `revision`. Sem ela, a API não sabe qual pendência a tela mostrou,
+        mas continua recusando um efeito mais forte que o confirmado.
+
         Confere de novo a memória livre da máquina, como o publicar, com a mesma trava: se
         outro servidor ocupou a memória depois da falha, recusa com `memoria_insuficiente` e a
-        revisão continua pendente.
+        revisão continua pendente. A resposta 200 traz em `revision.number` a revisão aplicada.
       x-status: planejado
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision: { type: integer, minimum: 1, description: "A revisão pendente que a tela mostra" }
+                version: { type: string, description: "A `version` da prévia de um 409 `previa_desatualizada` que o dono confirmou" }
       responses:
         "200": { description: Aplicada, content: { application/json: { schema: { $ref: "#/components/schemas/Published" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "`ja_aplicada`, `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "502": { description: "`maquina_indisponivel` ou `revisao_nao_aplicada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`ja_aplicada`, `previa_desatualizada` (com a prévia da pendente em `preview`), `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/StalePreview" } } } }
+        "502": { description: "`maquina_indisponivel` (nada foi aplicado) ou `revisao_nao_aplicada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { $ref: "#/components/responses/HistoryUnavailable" }
   /servers/{serverId}/revisions/{number}:
     parameters:
@@ -799,8 +838,10 @@ paths:
         antes, a API recusa com `revisao_desatualizada`; se outra revisão chegou ao servidor
         ou o rascunho foi gravado de novo depois da prévia, recusa com `previa_desatualizada`
         e a tela mostra a prévia de novo. Se o efeito mudou desde a prévia, como no publicar,
-        responde 409 `previa_desatualizada` com a prévia nova em `preview` e não cria nada.
-        Se aplicar falhar no meio, vale o mesmo do publicar:
+        responde 409 `previa_desatualizada` com a prévia nova em `preview` e não cria nada;
+        se a máquina não responder à leitura do `server.properties`, 502
+        `maquina_indisponivel`, também sem criar nada. Se aplicar falhar no meio, vale o mesmo
+        do publicar (sem efeito mais forte que o confirmado e com a mesma reserva de memória):
         a revisão só fica marcada como aplicada depois de a API conferir o `server.properties`
         (inclusive que não sobrou chave de uma tentativa que falhou), e `restarted` só vem
         depois de o servidor reiniciar de verdade.
@@ -1005,7 +1046,9 @@ components:
         do que a revisão pede (editado à mão ou deixado por uma tentativa que falhou), aplicar
         reescreve o arquivo e o servidor reinicia. Aí `needs` passa de `nothing` ou `live` para
         `restart`, e `reasons` explica. Se a máquina não responder a essa leitura, `needs` fica
-        pela comparação e `reasons` avisa que o efeito pode ser maior.
+        pela comparação e `reasons` avisa que o efeito pode ser maior. Ao confirmar (publicar,
+        voltar ou aplicar de novo), a leitura é obrigatória: sem ela, a API responde 502
+        `maquina_indisponivel` e não grava nada.
     Change:
       type: object
       required: [kind, key, change]
