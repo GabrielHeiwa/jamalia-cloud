@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { machines, serverDrafts, servers } from "../src/db/schema.js";
+import { RevisionRepos } from "../src/revisions/git.js";
 import { db, type Harness, prepare, start, stop, wings } from "./apoio-revisoes.js";
 
 const PROPERTIES =
@@ -10,12 +11,20 @@ const DRAFT = { minecraftVersion: "1.21.4", memoryMb: 2048, properties: { motd: 
 
 let h: Harness;
 const save = (changes: object) => h.api("PUT", "/draft", { ...DRAFT, ...changes });
-const publish = (body: object = {}) => h.api("POST", "/draft/publish", { baseRevision: 1, ...body });
+// Publicar e voltar mandam a `version` da prévia, como a tela faz.
+const version = async (path: string) => (await h.api("GET", path)).json().version;
+const publish = async (body: object = {}) =>
+  h.api("POST", "/draft/publish", { baseRevision: 1, version: await version("/draft"), ...body });
+const restore = async (n: number, body: object) =>
+  h.api("POST", `/revisions/${n}/restore`, { version: await version(`/revisions/${n}/diff`), ...body });
 const powers = () => wings.calls.filter((call) => call.startsWith("POST /power"));
 const applied = async () => (await h.rows()).server.appliedRevision;
+const git = (...args: string[]) =>
+  execFileSync("git", ["-C", join(h.config.revisionsDir, h.serverId), ...args], { encoding: "utf8" });
 
 beforeAll(start);
 afterEach(async () => {
+  vi.restoreAllMocks();
   await h.app.close();
 });
 afterAll(stop);
@@ -98,6 +107,7 @@ describe("publicar o rascunho (E2-02)", () => {
     await db.update(machines).set({ memoryTotalMb: 6144 });
     expect(await error()).toEqual([409, "memoria_insuficiente"]);
     expect(await error({ note: "x".repeat(201) })).toEqual([400, "dados_invalidos"]);
+    expect(await error({ note: "x\0z" })).toEqual([400, "dados_invalidos"]);
     // Nada foi criado.
     expect((await h.api("GET", "/revisions")).json().currentRevision).toBe(1);
   });
@@ -133,7 +143,7 @@ describe("voltar para uma revisão (E2-04, E2-05)", () => {
     });
     await publish();
     await save({ memoryMb: 3072 });
-    const restored = await h.api("POST", "/revisions/1/restore", { baseRevision: 2 });
+    const restored = await restore(1, { baseRevision: 2 });
     expect(restored.statusCode).toBe(201);
     expect(restored.json()).toMatchObject({
       applied: "next_start",
@@ -148,27 +158,22 @@ describe("voltar para uma revisão (E2-04, E2-05)", () => {
     expect((await h.rows()).server).toMatchObject({ appliedRevision: 3, memoryMb: 2048 });
     expect((await db.select().from(serverDrafts))[0]?.config.memoryMb).toBe(3072);
 
-    const again = await h.api("POST", "/revisions/3/restore", { baseRevision: 3 });
-    expect(again.json().error).toBe("sem_mudancas");
-    expect((await h.api("POST", "/revisions/1/restore", { baseRevision: 2 })).json().error).toBe(
-      "revisao_desatualizada",
-    );
-    expect((await h.api("POST", "/revisions/9/restore", { baseRevision: 3 })).statusCode).toBe(404);
+    expect((await restore(3, { baseRevision: 3 })).json().error).toBe("sem_mudancas");
+    expect((await restore(1, { baseRevision: 2 })).json().error).toBe("revisao_desatualizada");
+    expect((await restore(9, { baseRevision: 3, version: "x" })).statusCode).toBe(404);
   });
 
   it("senhas ficam fora do git, das diferenças e das respostas", async () => {
     h = await prepare(PROPERTIES);
     await save({ secrets: { "rcon.password": "senha-nova", "management-server-secret": "outra-senha" } });
     const responses = [(await h.api("GET", "/draft")).body, (await publish()).body];
-    responses.push((await h.api("POST", "/revisions/1/restore", { baseRevision: 2 })).body);
+    responses.push((await restore(1, { baseRevision: 2 })).body);
     for (const path of ["/revisions", "/revisions/2", "/revisions/2/diff", "/revisions/1/diff"]) {
       responses.push((await h.api("GET", path)).body);
     }
-    const git = execFileSync("git", ["-C", join(h.config.revisionsDir, h.serverId), "log", "-p", "--all"], {
-      encoding: "utf8",
-    });
-    expect(git.split("\ncommit ").length).toBe(3);
-    for (const text of [git, ...responses]) {
+    const log = git("log", "-p", "--all");
+    expect(log.split("\ncommit ").length).toBe(3);
+    for (const text of [log, ...responses]) {
       for (const secret of ["segredo-do-rcon", "senha-nova", "outra-senha"])
         expect(text).not.toContain(secret);
     }
@@ -176,5 +181,53 @@ describe("voltar para uma revisão (E2-04, E2-05)", () => {
     expect(wings.disk.get("server.properties")).toContain("rcon.password=segredo-do-rcon");
     expect(wings.disk.get("server.properties")).not.toContain("management-server-secret");
     expect((await db.select().from(servers))[0]?.appliedRevision).toBe(3);
+  });
+});
+
+describe("publicar e voltar o que a prévia mostrou", () => {
+  it("recusa a prévia velha: rascunho salvo de novo ou servidor que recebeu a revisão depois", async () => {
+    h = await prepare(PROPERTIES);
+    const seen = (await save({ cpuPercent: 120 })).json();
+    await save({ memoryMb: 4096 });
+    expect((await publish({ version: seen.version })).json().error).toBe("previa_desatualizada");
+    const twice = await Promise.all([publish(), publish()]);
+    expect(twice.map((response) => response.statusCode).sort()).toEqual([201, 409]);
+    await save({ memoryMb: 3072 });
+    wings.failing.add("/sync");
+    expect((await publish({ baseRevision: 2 })).statusCode).toBe(502);
+    const before = await version("/revisions/1/diff");
+    wings.failing.clear();
+    expect((await h.api("POST", "/revisions/apply")).statusCode).toBe(200);
+    const old = await restore(1, { baseRevision: 3, version: before });
+    expect(old.json().error).toBe("previa_desatualizada");
+    expect(await applied()).toBe(3);
+  });
+
+  it.each([
+    [{ memoryMb: 4096 }, "restart", "restarted"],
+    [{ minecraftVersion: "26.1" }, "reinstall", "reinstalling"],
+  ])("depois de uma falha, a prévia e o publicar contam o pendente (%o)", async (change, needs, applied) => {
+    h = await prepare(PROPERTIES);
+    wings.state = "running";
+    await save(change);
+    wings.down = true;
+    expect((await publish()).statusCode).toBe(502);
+    wings.down = false;
+    const seen = (await save({ ...change, cpuPercent: 130 })).json();
+    const published = await publish({ baseRevision: 2, version: seen.version });
+    expect([seen.needs, published.json().applied]).toEqual([needs, applied]);
+  });
+
+  it("git falha ao publicar: 503, banco e git com as mesmas revisões, e dá para tentar de novo", async () => {
+    h = await prepare(PROPERTIES);
+    await save({ memoryMb: 4096 });
+    const repos = RevisionRepos.prototype as unknown as { git: () => Promise<string> };
+    vi.spyOn(repos, "git").mockRejectedValueOnce(new Error("ocupado"));
+    const failed = await publish();
+    expect([failed.statusCode, failed.json().error]).toEqual([503, "historico_indisponivel"]);
+    const commits = () => git("rev-list", "--count", "HEAD").trim();
+    expect([commits(), (await h.api("GET", "/revisions")).json().currentRevision]).toEqual(["1", 1]);
+    expect((await publish()).statusCode).toBe(201);
+    expect(commits()).toBe("2");
   });
 });
