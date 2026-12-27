@@ -267,6 +267,12 @@ export const fileRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> =
             "content-disposition",
             `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
           );
+        if (file === PROPERTIES) {
+          // Baixar não pode mostrar o que o editor esconde.
+          const text = Buffer.from(await response.arrayBuffer()).toString("utf8");
+          const masked = Buffer.from(maskSecrets(text));
+          return reply.header("content-length", masked.length).send(masked);
+        }
         const length = response.headers.get("content-length");
         if (length) reply.header("content-length", length);
         return reply.send(response.body ? Readable.fromWeb(response.body as ReadableStream) : "");

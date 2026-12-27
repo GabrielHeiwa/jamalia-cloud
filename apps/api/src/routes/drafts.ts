@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { type RevisionConfig, serverDrafts, servers } from "../db/schema.js";
-import { compare } from "../revisions/compare.js";
+import { fingerprint } from "../revisions/compare.js";
 import { RevisionRepos } from "../revisions/git.js";
 import { isSecretKey, MANAGED_KEYS } from "../revisions/properties.js";
 import {
@@ -20,7 +20,7 @@ import {
 import { JAVA_IMAGES, latestBuild, listVersions, PaperUnavailable } from "../servers/paper.js";
 import { requireUser } from "./auth.js";
 import { apiError, ErrorBody } from "./errors.js";
-import { Comparison, Nullable, publicConfig, ServerConfig, withRevisions } from "./revisions.js";
+import { Comparison, effectOf, Nullable, publicConfig, ServerConfig, withRevisions } from "./revisions.js";
 
 const Params = Type.Object({ serverId: Type.String({ format: "uuid" }) });
 const Draft = Type.Intersect([
@@ -28,6 +28,7 @@ const Draft = Type.Intersect([
   Type.Object({
     saved: Type.Boolean(),
     baseRevision: Type.Integer(),
+    version: Type.String(),
     config: ServerConfig,
     updatedAt: Nullable(Type.String()),
     updatedBy: Nullable(Type.String()),
@@ -54,8 +55,17 @@ const DraftInput = Type.Object({
 const Errors = { 401: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody };
 
 const KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+// Caracteres de controle (o tab passa) estragariam o arquivo, e o NUL nem cabe no banco.
 // `{{` abriria um modelo na configuração que o Wings aplica ao server.properties.
-const badValue = (value: string) => /[\r\n]/.test(value) || value.includes("{{");
+// biome-ignore lint/suspicious/noControlCharactersInRegex: recusar esses caracteres é o objetivo.
+const badValue = (value: string) => /[\0-\x08\n-\x1f\x7f]/.test(value) || value.includes("{{");
+const BAD = "não pode ter quebra de linha, caractere de controle nem {{.";
+
+type DraftRow = typeof serverDrafts.$inferSelect;
+type Server = typeof servers.$inferSelect;
+/** Versão do rascunho: muda a cada gravação e quando outra revisão é criada ou aplicada. */
+export const draftVersion = (current: RevisionRow, applied: number | null, draft: DraftRow | undefined) =>
+  fingerprint("rascunho", current.number, applied ?? current.number, draft?.updatedAt.getTime() ?? null);
 
 /** Primeiro problema do rascunho, como [código, mensagem]; null se está tudo certo. */
 function problem(input: Static<typeof DraftInput>): [string, string] | null {
@@ -63,14 +73,12 @@ function problem(input: Static<typeof DraftInput>): [string, string] | null {
     if (!KEY.test(key)) return ["dados_invalidos", "Use só letras, números, ponto, hífen e _ nas chaves."];
     if (MANAGED_KEYS.has(key)) return ["chave_gerenciada", `A chave ${key} é controlada pelo painel.`];
     if (isSecretKey(key)) return ["chave_secreta", `A chave ${key} é uma senha: mande em secrets.`];
-    if (badValue(value)) return ["valor_invalido", `O valor de ${key} não pode ter quebra de linha nem {{.`];
+    if (badValue(value)) return ["valor_invalido", `O valor de ${key} ${BAD}`];
   }
   for (const [key, value] of Object.entries(input.secrets ?? {})) {
     if (!KEY.test(key) || !isSecretKey(key)) return ["dados_invalidos", "Em secrets vão só senhas."];
     if (MANAGED_KEYS.has(key)) return ["chave_gerenciada", `A chave ${key} é controlada pelo painel.`];
-    if (value !== null && badValue(value)) {
-      return ["valor_invalido", `A senha ${key} não pode ter quebra de linha nem {{.`];
-    }
+    if (value !== null && badValue(value)) return ["valor_invalido", `A senha ${key} ${BAD}`];
   }
   return null;
 }
@@ -95,16 +103,19 @@ export const draftRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> 
   const secretsOf = (key: Buffer, row: RevisionRow) =>
     openSecrets(key, row.secretsEncrypted, revisionContext(row.serverId, row.number));
 
-  /** O rascunho (ou a revisão atual, sem rascunho) com as diferenças para a revisão atual. */
+  /** O rascunho (ou a revisão atual) com as diferenças e o efeito contado da revisão aplicada. */
   async function draftView(serverId: string, key: Buffer, current: RevisionRow) {
+    const server = (await db.select().from(servers).where(eq(servers.id, serverId)))[0] as Server;
     const [draft] = await db.select().from(serverDrafts).where(eq(serverDrafts.serverId, serverId));
-    const currentSecrets = secretsOf(key, current);
     const config = draft?.config ?? current.config;
-    const secrets = draft ? openSecrets(key, draft.secretsEncrypted, draftContext(serverId)) : currentSecrets;
+    const secrets = draft
+      ? openSecrets(key, draft.secretsEncrypted, draftContext(serverId))
+      : secretsOf(key, current);
     return {
-      ...compare(current.config, currentSecrets, config, secrets),
+      ...(await effectOf(db, key, { server, current }, config, secrets)),
       saved: Boolean(draft),
       baseRevision: current.number,
+      version: draftVersion(current, server.appliedRevision, draft),
       config: publicConfig(config, secrets),
       updatedAt: draft?.updatedAt.toISOString() ?? null,
       updatedBy: draft?.updatedBy ?? null,
@@ -188,7 +199,8 @@ export const draftRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> 
             config: next,
             secretsEncrypted: sealSecrets(key, secrets, draftContext(server.id)),
             updatedBy: request.user?.username ?? null,
-            updatedAt: new Date(),
+            // Sempre mais novo que o anterior, para a versão do rascunho mudar a cada gravação.
+            updatedAt: new Date(Math.max(Date.now(), (draft?.updatedAt.getTime() ?? 0) + 1)),
           };
           await db
             .insert(serverDrafts)
