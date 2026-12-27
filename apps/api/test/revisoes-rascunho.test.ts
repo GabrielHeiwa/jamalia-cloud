@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { serverDrafts } from "../src/db/schema.js";
 import { latestRevision } from "../src/revisions/store.js";
 import { db, type Harness, nextRevision, prepare, start, stop, wings } from "./apoio-revisoes.js";
@@ -64,6 +64,19 @@ describe("rascunho (E2-01)", () => {
     expect((await h.api("GET", "/draft")).json().version).toBe(again);
     await h.api("DELETE", "/draft");
     expect((await h.api("GET", "/draft")).json().version).toBe(empty);
+  });
+
+  it("a versão muda no mesmo milissegundo e depois de descartar e salvar de novo", async () => {
+    h = await prepare(PROPERTIES);
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const seen = new Set<string>();
+    for (const cpuPercent of [125, 150, 125]) {
+      seen.add((await save({ cpuPercent })).json().version);
+      await h.api("DELETE", "/draft");
+    }
+    vi.restoreAllMocks();
+    expect(seen.size).toBe(3);
   });
 
   it("depois de uma publicação que não chegou ao servidor, a prévia conta o pendente", async () => {
