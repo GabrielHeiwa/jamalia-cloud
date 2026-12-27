@@ -59,6 +59,10 @@ export class RevisionRepos {
     try {
       return await this.write(dir, head, revision);
     } catch (error) {
+      // A falha pode vir depois do commit (ao ler o identificador): o commit sai junto, para o
+      // git não ficar com uma revisão que o banco não tem. Se nem isso der, a próxima gravação
+      // volta para `head` antes de escrever.
+      await this.undo(serverId, head).catch(() => {});
       throw new HistoryUnavailable("o git das revisões falhou", { cause: error });
     }
   }
