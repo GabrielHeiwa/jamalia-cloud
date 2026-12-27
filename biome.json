@@ -1,15 +1,18 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-  "files": {
-    "includes": [
-      "**",
-      "!**/drizzle/meta",
-      "!**/*.md",
-      "!docs/api/openapi.yaml",
-      "!apps/api/test/rodada3.test.ts"
-    ]
-  },
+  "files": { "includes": ["**", "!**/drizzle/meta", "!**/*.md", "!docs/api/openapi.yaml"] },
   "formatter": { "indentStyle": "space", "lineWidth": 110 },
-  "linter": { "enabled": true, "rules": { "preset": "recommended" } }
+  "linter": { "enabled": true, "rules": { "preset": "recommended" } },
+  "overrides": [
+    {
+      "includes": [
+        "apps/api/test/reconstruir-antes.test.ts",
+        "apps/api/test/rodada3.test.ts",
+        "apps/api/test/rodada4.test.ts"
+      ],
+      "formatter": { "enabled": false },
+      "assist": { "actions": { "source": { "organizeImports": "off" } } }
+    }
+  ]
 }

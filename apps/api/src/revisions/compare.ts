@@ -4,6 +4,8 @@ import type { RevisionConfig } from "../db/schema.js";
 /** O que publicar faz no servidor, do mais leve para o mais pesado. */
 export type Needs = "nothing" | "live" | "restart" | "reinstall";
 const WEIGHT: Record<Needs, number> = { nothing: 0, live: 1, restart: 2, reinstall: 3 };
+/** `a` faz mais no servidor que `b`? */
+export const heavier = (a: Needs, b: Needs) => WEIGHT[a] > WEIGHT[b];
 
 export interface Change {
   kind: "setting" | "property" | "secret";
