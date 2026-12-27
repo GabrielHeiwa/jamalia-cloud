@@ -1,11 +1,13 @@
 // Wings de mentira para o e2e, com as rotas e respostas do Wings 1.0.0 que a API usa: estado da
 // máquina, criar, instalar (avisando o painel em /api/remote, como o Wings faz), ligar, desligar,
-// reiniciar, gravar arquivo e apagar. Também faz o papel da API do Paper (versões e build), para o
+// reiniciar, gravar, ler e listar arquivos, sincronizar e apagar. Também faz o papel da API do Paper (versões e build), para o
 // teste não depender da internet. Fica só em e2e/: não entra na imagem de produção.
 // A prova com o Wings e o Paper de verdade fica nas evidências do PR.
 // Uso: node e2e/wings-falso.cjs <porta>
 //   POST /e2e/config   recebe o config.yml baixado no painel (endereço do painel e token da máquina)
 //   GET  /e2e/pedidos  lista, em ordem, o que a API pediu (criar, gravar, ligar, desligar, apagar)
+//   POST /e2e/arquivo?uuid=&file=  põe um arquivo no disco do servidor, como a instalação do Paper
+//   GET  /e2e/arquivo?uuid=&file=  mostra o arquivo como ficou no disco (o painel nunca vê assim)
 const http = require("node:http");
 
 const GB = 1024 ** 3;
@@ -50,6 +52,9 @@ const paper = {
 let painel = null; // { remote, tokenId, token } do config.yml
 const pedidos = [];
 const servidores = new Map(); // uuid -> { state, timers }
+const discos = new Map(); // uuid -> Map(caminho sem a barra inicial -> texto)
+const disco = (uuid) => discos.get(uuid) ?? discos.set(uuid, new Map()).get(uuid);
+const caminho = (url, nome = "file") => (url.searchParams.get(nome) ?? "").replace(/^\/+|\/+$/g, "");
 
 const json = (res, status, body) =>
   res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -119,7 +124,10 @@ async function api(req, res, url) {
     setTimeout(() => void instalar(uuid, start_on_completion === true), 3_000);
     return res.writeHead(202).end();
   }
-  const m = /^\/api\/servers\/([0-9a-f-]{36})(\/power|\/files\/write)?$/.exec(url.pathname);
+  const m =
+    /^\/api\/servers\/([0-9a-f-]{36})(\/power|\/files\/write|\/files\/contents|\/files\/list-directory|\/sync)?$/.exec(
+      url.pathname,
+    );
   const s = m && servidores.get(m[1]);
   if (!s) return json(res, 404, { errors: [{ code: "ServerNotFound", status: "404" }] });
   const uuid = m[1];
@@ -148,8 +156,28 @@ async function api(req, res, url) {
   }
   if (req.method === "POST" && m[2] === "/files/write") {
     const texto = await ler(req);
-    const arquivo = (url.searchParams.get("file") ?? "").replace(/^\//, "");
+    const arquivo = caminho(url);
     pedidos.push({ acao: "gravar", uuid, arquivo, eula: /^eula=true$/m.test(texto) });
+    disco(uuid).set(arquivo, texto);
+    return res.writeHead(204).end();
+  }
+  if (req.method === "GET" && m[2] === "/files/contents") {
+    const texto = disco(uuid).get(caminho(url));
+    if (texto === undefined) return json(res, 404, { errors: [{ code: "FileNotFound", status: "404" }] });
+    return res.writeHead(200, { "content-type": "text/plain" }).end(texto);
+  }
+  if (req.method === "GET" && m[2] === "/files/list-directory") {
+    const pasta = caminho(url, "directory");
+    const itens = [...disco(uuid)].flatMap(([nome, texto]) => {
+      const barra = nome.lastIndexOf("/");
+      if (nome.slice(0, Math.max(barra, 0)) !== pasta) return [];
+      const size = Buffer.byteLength(texto);
+      return [{ name: nome.slice(barra + 1), size, directory: false, file: true, mime: "text/plain" }];
+    });
+    return json(res, 200, itens);
+  }
+  if (req.method === "POST" && m[2] === "/sync") {
+    pedidos.push({ acao: "sincronizar", uuid });
     return res.writeHead(204).end();
   }
   if (req.method === "DELETE" && !m[2]) {
@@ -172,6 +200,11 @@ http
       return res.writeHead(204).end();
     }
     if (req.method === "GET" && url.pathname === "/e2e/pedidos") return json(res, 200, pedidos);
+    if (url.pathname === "/e2e/arquivo") {
+      const uuid = url.searchParams.get("uuid") ?? "";
+      if (req.method === "POST") disco(uuid).set(caminho(url), await ler(req));
+      return res.writeHead(200).end(disco(uuid).get(caminho(url)) ?? "");
+    }
     if (url.pathname.startsWith("/api/")) return api(req, res, url);
     return json(res, 404, { errors: [{ code: "NotFound", status: "404" }] });
   })
