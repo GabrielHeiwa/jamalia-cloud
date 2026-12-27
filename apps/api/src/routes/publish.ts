@@ -45,6 +45,8 @@ const Base = {
 // Sem caracteres de controle: o NUL nem cabe no banco, e a nota vira a mensagem do commit.
 const Note = Type.String({ maxLength: 200, pattern: "^[^\\x00-\\x1f\\x7f]*$" });
 const Errors = { 401: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody };
+const OLDER_VERSION =
+  "Voltar para uma versão mais antiga do Minecraft pode estragar o mundo. Confirme para seguir.";
 
 interface Release {
   config: RevisionConfig;
@@ -52,11 +54,13 @@ interface Release {
   baseRevision: number;
   /** A `version` da prévia que a pessoa viu e como calcular a de agora. */
   version: string;
-  versionNow: (current: RevisionRow, applied: number | null) => string;
+  versionNow: (current: RevisionRow, applied: number | null) => string | Promise<string>;
   confirmDowngrade: boolean;
   note: string | null;
   restoredFrom: number | null;
   message: string;
+  /** Roda depois de criar a revisão e antes de aplicar. */
+  after?: () => Promise<unknown>;
 }
 
 export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> = async (
@@ -101,7 +105,6 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     reply: FastifyReply,
     target: RevisionTarget,
     input: Release,
-    after?: () => Promise<unknown>,
   ) {
     const { machine, key } = target;
     const server = (await fresh(target.server.id)) ?? target.server;
@@ -110,7 +113,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     if (current.number !== input.baseRevision) {
       return apiError(reply, 409, "revisao_desatualizada", `A revisão ${current.number} entrou antes.`);
     }
-    if (input.versionNow(current, server.appliedRevision) !== input.version) {
+    if ((await input.versionNow(current, server.appliedRevision)) !== input.version) {
       return apiError(reply, 409, "previa_desatualizada", "Algo mudou depois da prévia. Veja de novo.");
     }
     const { needs } = compare(current.config, secretsOf(key, current), input.config, input.secrets);
@@ -120,12 +123,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
       return apiError(reply, 409, "sem_mudancas", "Não há mudanças em relação à revisão atual.");
     }
     if (downgrade && !input.confirmDowngrade) {
-      return apiError(
-        reply,
-        409,
-        "versao_mais_antiga",
-        "Voltar para uma versão mais antiga do Minecraft pode estragar o mundo. Confirme para seguir.",
-      );
+      return apiError(reply, 409, "versao_mais_antiga", OLDER_VERSION);
     }
     if (machine.memoryTotalMb !== null && input.config.memoryMb > current.config.memoryMb) {
       const [others] = await db
@@ -146,7 +144,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
       message: input.message,
     }).catch((error: unknown) => (error instanceof HistoryUnavailable ? error : Promise.reject(error)));
     if (row instanceof HistoryUnavailable) return historyDown(reply, row);
-    await after?.();
+    await input.after?.();
     return apply(reply, target, row, 201);
   }
 
@@ -166,21 +164,16 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
           const [draft] = await db.select().from(serverDrafts).where(eq(serverDrafts.serverId, serverId));
           if (!draft) return apiError(reply, 409, "sem_rascunho", "Salve um rascunho antes de publicar.");
           const note = request.body.note?.trim() || null;
-          return release(
-            request,
-            reply,
-            target,
-            {
-              ...request.body,
-              versionNow: (current, applied) => draftVersion(current, applied, draft),
-              config: draft.config,
-              secrets: openSecrets(target.key, draft.secretsEncrypted, draftContext(serverId)),
-              note,
-              restoredFrom: null,
-              message: note ?? "publica o rascunho",
-            },
-            () => db.delete(serverDrafts).where(eq(serverDrafts.serverId, serverId)),
-          );
+          return release(request, reply, target, {
+            ...request.body,
+            versionNow: (current, applied) => draftVersion(current, applied, draft),
+            config: draft.config,
+            secrets: openSecrets(target.key, draft.secretsEncrypted, draftContext(serverId)),
+            note,
+            restoredFrom: null,
+            message: note ?? "publica o rascunho",
+            after: () => db.delete(serverDrafts).where(eq(serverDrafts.serverId, serverId)),
+          });
         }),
       ),
   );
@@ -223,7 +216,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
           if (!old) return apiError(reply, 404, "nao_encontrado", "Revisão não encontrada.");
           return release(request, reply, target, {
             ...request.body,
-            versionNow: (current, applied) => restoreVersion(number, current.number, applied),
+            versionNow: (current, applied) => restoreVersion(db, number, current, applied),
             config: old.config,
             secrets: secretsOf(target.key, old),
             note: null,

@@ -28,12 +28,12 @@ export const fingerprint = (...parts: unknown[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
 
 /**
- * O efeito conta a partir da revisão aplicada no servidor: se a última publicação não chegou
- * a ele, o que ficou pendente entra junto. `direct` vem da revisão atual e `pending` da aplicada.
+ * As mudanças contam da revisão atual (`direct`); o efeito é o que aplicar faz, a mesma comparação
+ * a partir da revisão aplicada (`pending`): mudança desfeita antes de chegar ao servidor não pesa.
  */
 export function withPending(direct: Comparison, pending: Comparison, applied: number, current: number) {
-  const needs = WEIGHT[pending.needs] > WEIGHT[direct.needs] ? pending.needs : direct.needs;
-  const reasons = [...new Set([...direct.reasons, ...pending.reasons])];
+  const { needs } = pending;
+  const reasons = [...pending.reasons];
   if (pending.changes.length || pending.needs !== "nothing") {
     reasons.push(
       `O servidor ainda está na revisão ${applied}: a revisão ${current} não chegou a ele, e o que ficou pendente entra junto.`,

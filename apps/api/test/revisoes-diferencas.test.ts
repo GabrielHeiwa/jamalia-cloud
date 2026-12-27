@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { RevisionConfig } from "../src/db/schema.js";
 import { serverRevisions, servers } from "../src/db/schema.js";
-import { compare, compareVersions } from "../src/revisions/compare.js";
+import { compare, compareVersions, withPending } from "../src/revisions/compare.js";
 import { db, type Harness, nextRevision, prepare, start, stop } from "./apoio-revisoes.js";
 
 const BASE: RevisionConfig = {
@@ -95,6 +95,17 @@ describe("comparar configurações", () => {
     expect(compare(BASE, {}, { ...BASE, minecraftVersion: "1.20.6" }, {}).downgrade).toBe(true);
     expect(compare(BASE, {}, { ...BASE, minecraftVersion: "26.1" }, {}).downgrade).toBe(false);
   });
+
+  it("desfazer a memória que não chegou ao servidor e mudar só a CPU vale na hora, como aplicar", () => {
+    const applied = BASE;
+    const current = { ...BASE, memoryMb: 4096 };
+    const to = { ...BASE, cpuPercent: 175 };
+    const effect = withPending(compare(current, {}, to, {}), compare(applied, {}, to, {}), 1, 2);
+    // O efeito é o da comparação que aplicar usa: da revisão aplicada para a escolhida.
+    expect(effect.needs).toBe(compare(applied, {}, to, {}).needs);
+    expect(effect.needs).toBe("live");
+    expect(effect.changes.map((c) => c.key)).toEqual(["memoryMb", "cpuPercent"]);
+  });
 });
 
 const PROPERTIES = "motd=Servidor dos amigos\nserver-port=25601\nrcon.password=segredo-do-rcon\n";
@@ -119,6 +130,7 @@ describe("diferenças de uma revisão (E2-04)", () => {
       needs: "restart",
       reasons: [],
       downgrade: false,
+      baseRevision: 2,
       version: expect.any(String),
       changes: [
         { kind: "setting", key: "memoryMb", change: "changed", from: 4096, to: 2048 },
@@ -157,10 +169,11 @@ describe("diferenças de uma revisão (E2-04)", () => {
     // A prévia muda de versão quando o servidor muda de revisão aplicada.
     expect(diff.json().version).not.toBe(before.version);
     expect((await h.api("GET", "/revisions/2/diff")).json().version).toBe(diff.json().version);
-    // Voltar para a revisão 1 já aplicada: a lista mostra a memória, sem pedaço da senha.
+    // Voltar para a revisão 1, que o servidor já tem: a lista mostra a memória (da revisão
+    // atual), mas aplicar não muda nada nele, e a prévia diz isso. Sem pedaço da senha.
     const back = await h.api("GET", "/revisions/1/diff");
     expect(back.json()).toMatchObject({
-      needs: "restart",
+      needs: "nothing",
       changes: [{ kind: "setting", key: "memoryMb", change: "changed", from: 4096, to: 2048 }],
     });
     expect(back.body + diff.body).not.toContain("MARCA");

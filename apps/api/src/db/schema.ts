@@ -167,4 +167,6 @@ export const serverDrafts = infra.table("server_drafts", {
   secretsEncrypted: text("secrets_encrypted"),
   updatedBy: text("updated_by"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  /** Muda a cada gravação: a prévia do rascunho confere por ela, não pela hora. */
+  version: uuid("version").notNull().defaultRandom(),
 });
