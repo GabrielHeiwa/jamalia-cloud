@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { servers } from "../src/db/schema.js";
+import { RevisionRepos } from "../src/revisions/git.js";
 import { db, type Harness, prepare, start, stop, wings } from "./apoio-revisoes.js";
 
 const PROPERTIES =
@@ -12,6 +13,7 @@ const PROPERTIES =
 let h: Harness;
 beforeAll(start);
 afterEach(async () => {
+  vi.restoreAllMocks();
   await h.app.close();
 });
 afterAll(stop);
@@ -63,6 +65,19 @@ describe("histórico de revisões", () => {
     wings.down = true;
     const down = await h.api("GET", "/revisions/1");
     expect([down.statusCode, down.json().error]).toEqual([502, "maquina_indisponivel"]);
+  });
+
+  it("falha no git vira 503 sem criar nada, e o detalhe não mostra pedaço de senha", async () => {
+    h = await prepare("motd=Oi\nrcon.password=parte\\\n  MARCA-FINAL\n");
+    const proto = RevisionRepos.prototype as unknown as Record<"git", () => Promise<string>>;
+    vi.spyOn(proto, "git").mockRejectedValueOnce(new Error("ocupado"));
+    const failed = await h.api("GET", "/revisions");
+    expect([failed.statusCode, failed.json().error]).toEqual([503, "historico_indisponivel"]);
+    vi.restoreAllMocks();
+    const one = await h.api("GET", "/revisions/1");
+    expect(one.json()).toMatchObject({ number: 1, config: { properties: { motd: "Oi" } } });
+    expect(one.json().config.secretKeys).toEqual(["rcon.password"]);
+    expect(one.body).not.toContain("MARCA");
   });
 
   it("responde 404 para revisão ou servidor que não existe e apaga o git junto com o servidor", async () => {

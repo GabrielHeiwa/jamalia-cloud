@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { serverRevisions, servers } from "../src/db/schema.js";
-import { RevisionRepos } from "../src/revisions/git.js";
+import { HistoryUnavailable, RevisionRepos } from "../src/revisions/git.js";
 import {
   bootstrapRevisions,
   ensureRevisions,
@@ -35,6 +35,7 @@ async function setUp(serverProperties?: string) {
 
 beforeAll(start);
 afterEach(async () => {
+  vi.restoreAllMocks();
   await h.app.close();
 });
 afterAll(stop);
@@ -124,5 +125,31 @@ describe("revisão 1 a partir do estado atual", () => {
     expect(existsSync(join(h.config.revisionsDir, h.serverId))).toBe(false);
     wings.down = false;
     expect((await ensure()).number).toBe(1);
+  });
+
+  it("senha que segue na linha seguinte fica inteira entre as senhas, fora do git", async () => {
+    await setUp("motd=Oi\nrcon.password=parte\\\n    MARCA-FINAL\nmotd2   hello\n");
+    const row = await ensure();
+    expect(row.config.properties).toEqual({ motd: "Oi", motd2: "hello" });
+    const key = h.config.secretKey ?? Buffer.alloc(0);
+    expect(openSecrets(key, row.secretsEncrypted, revisionContext(h.serverId, 1))).toEqual({
+      "rcon.password": "parteMARCA-FINAL",
+    });
+    expect(git("log", "-p", "--all")).not.toContain("MARCA");
+  });
+
+  it("se o banco ou o git falharem, git e banco seguem com as mesmas revisões", async () => {
+    await setUp(PROPERTIES);
+    vi.spyOn(db, "insert").mockImplementationOnce(() => {
+      throw new Error("banco caiu");
+    });
+    await expect(ensure()).rejects.toThrow("banco caiu");
+    expect(existsSync(join(h.config.revisionsDir, h.serverId))).toBe(false);
+    const proto = RevisionRepos.prototype as unknown as Record<"git", () => Promise<string>>;
+    vi.spyOn(proto, "git").mockRejectedValueOnce(new Error("ocupado"));
+    await expect(ensure()).rejects.toBeInstanceOf(HistoryUnavailable);
+    vi.restoreAllMocks();
+    expect((await ensure()).number).toBe(1);
+    expect(git("rev-list", "--count", "HEAD")).toBe("1");
   });
 });
