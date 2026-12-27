@@ -766,6 +766,8 @@ paths:
 
         A tela manda sempre `revision`. Sem ela, a API não sabe qual pendência a tela mostrou,
         mas continua recusando um efeito mais forte que o confirmado.
+        Uma revisão que ficou pendente antes desta regra não tem o efeito confirmado gravado:
+        conta como `nothing`, então qualquer efeito pede confirmação (409 com a prévia).
 
         Confere de novo a memória livre da máquina, como o publicar, com a mesma trava: se
         outro servidor ocupou a memória depois da falha, recusa com `memoria_insuficiente` e a
@@ -905,7 +907,7 @@ components:
         lastSeenAt: { type: [string, "null"], format: date-time, description: Última resposta do Wings; `null` se nunca respondeu }
         wingsVersion: { type: [string, "null"], examples: ["1.0.0"] }
         memoryTotalMb: { type: [integer, "null"], description: "`null` até o Wings responder a primeira vez" }
-        memoryReservedMb: { type: integer, description: Soma dos limites de memória dos servidores desta máquina }
+        memoryReservedMb: { type: integer, description: "Memória que os servidores desta máquina seguram: de cada um, o maior valor entre a revisão aplicada e uma mudança que ainda não terminou (a mesma conta de criar e publicar)" }
         diskFreeMb: { type: [integer, "null"], description: "`null` até o Wings responder a primeira vez" }
         serverCount: { type: integer }
         wingsHost: { type: string, description: Host interno autorizado neste painel para o Wings, examples: [jamalia-wings] }
