@@ -1,12 +1,14 @@
 // Apoio dos testes de revisões: Wings de mentira, dono logado e um servidor pronto.
+// ATENÇÃO: prepare() apaga o banco de DATABASE_URL; só aceita o descartável do ci-local (local, _test).
 import { randomBytes } from "node:crypto";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
+import { afterAll } from "vitest";
 import { buildApp } from "../src/app.js";
 import { SESSION_COOKIE } from "../src/auth/sessions.js";
 import { type Config, loadConfig } from "../src/config.js";
@@ -15,7 +17,17 @@ import { machines, servers, users } from "../src/db/schema.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("Defina DATABASE_URL (use scripts/ci-local.sh)");
+const disposable = /^postgres(ql)?:\/\/[^@/]*@(127\.0\.0\.1|localhost)(:\d+)?\/\w+_test$/;
+if (!disposable.test(databaseUrl)) throw new Error("Estes testes apagam o banco: use o do ci-local");
 export const { db, pool } = createDb(databaseUrl);
+
+const temps: string[] = [];
+afterAll(() => Promise.all(temps.map((dir) => rm(dir, { recursive: true, force: true }))));
+async function tempDir() {
+  const dir = await mkdtemp(join(tmpdir(), "revisoes-"));
+  temps.push(dir);
+  return dir;
+}
 
 /** Estado do Wings de mentira: a pasta do servidor na memória, o estado e cada pedido. */
 export const wings = {
@@ -85,7 +97,7 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
     SETUP_TOKEN: setupToken,
     LOG_LEVEL: "silent",
     SECRET_KEY: randomBytes(32).toString("hex"),
-    REVISIONS_DIR: await mkdtemp(join(tmpdir(), "revisoes-")),
+    REVISIONS_DIR: await tempDir(),
   });
   const app = await buildApp({ config, db });
   const setup = await app.inject({
