@@ -1,6 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { type TSchema, Type } from "@sinclair/typebox";
-import { and, desc, eq, or, sum } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
