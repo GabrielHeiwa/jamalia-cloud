@@ -68,7 +68,8 @@ const publica = ({ secrets, ...config }: Config) => ({
   plugins: [],
 });
 
-export async function revisoesFalsas(page: Page) {
+/** `config` muda o que a revisão 1 guarda. */
+export async function revisoesFalsas(page: Page, opcoes: { config?: Partial<Config> } = {}) {
   const revs = [
     {
       number: 1,
@@ -85,6 +86,7 @@ export async function revisoesFalsas(page: Page) {
         diskMb: null,
         properties: { difficulty: "normal", "max-players": "20", motd: "Vale do Cedro" },
         secrets: { "rcon.password": "senha-antiga-do-rcon" },
+        ...opcoes.config,
       } as Config,
     },
   ];
