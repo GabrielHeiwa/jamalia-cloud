@@ -1,11 +1,12 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { type TSchema, Type } from "@sinclair/typebox";
-import { and, desc, eq, or, sum } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, type serverStates, servers } from "../db/schema.js";
 import { RevisionRepos } from "../revisions/git.js";
+import { reservedOn, withMachineLocked } from "../servers/memory.js";
 import { JAVA_IMAGES, latestBuild, listVersions, PaperUnavailable } from "../servers/paper.js";
 import { portInUse } from "../servers/ports.js";
 import { eulaFile, WingsRejected, WingsUnavailable, wingsFetch } from "../servers/wings.js";
@@ -241,18 +242,10 @@ export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }>
       if (await busyOnMachine(machine, port)) {
         return apiError(reply, 409, "porta_em_uso", "Outro programa já usa essa porta na máquina.");
       }
-      const [reserved] = await db
-        .select({ total: sum(servers.memoryMb).mapWith(Number) })
-        .from(servers)
-        .where(eq(servers.machineId, machineId));
-      if (machine.memoryTotalMb !== null && (reserved?.total ?? 0) + memoryMb > machine.memoryTotalMb) {
-        return apiError(
-          reply,
-          409,
-          "memoria_insuficiente",
-          "A máquina não tem memória livre para esse servidor.",
-        );
-      }
+      const noMemory = () =>
+        apiError(reply, 409, "memoria_insuficiente", "A máquina não tem memória livre para esse servidor.");
+      const total = machine.memoryTotalMb;
+      if (total !== null && (await reservedOn(db, machineId)) + memoryMb > total) return noMemory();
 
       let build: Awaited<ReturnType<typeof latestBuild>>;
       let image: string | undefined;
@@ -269,23 +262,29 @@ export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }>
       }
 
       const acceptedAt = eulaAccepted ? new Date() : null;
-      const [row] = await db
-        .insert(servers)
-        .values({
-          machineId,
-          name,
-          minecraftVersion,
-          paperBuild: build.build,
-          jarUrl: build.url,
-          jarSha256: build.sha256,
-          image,
-          memoryMb,
-          port,
-          eulaAcceptedAt: acceptedAt,
-          eulaAcceptedBy: acceptedAt ? (request.user?.id ?? null) : null,
-        })
-        .onConflictDoNothing()
-        .returning();
+      // A memória pode ter sido reservada enquanto o Paper respondia: confere e grava com a máquina travada.
+      const created = await withMachineLocked(db, machineId, memoryMb, undefined, async (tx) => {
+        const [row] = await tx
+          .insert(servers)
+          .values({
+            machineId,
+            name,
+            minecraftVersion,
+            paperBuild: build.build,
+            jarUrl: build.url,
+            jarSha256: build.sha256,
+            image,
+            memoryMb,
+            port,
+            eulaAcceptedAt: acceptedAt,
+            eulaAcceptedBy: acceptedAt ? (request.user?.id ?? null) : null,
+          })
+          .onConflictDoNothing()
+          .returning();
+        return row;
+      });
+      if (created === "sem_memoria") return noMemory();
+      const row = created;
       if (!row)
         return apiError(reply, 409, "porta_em_uso", "Nome ou porta acabaram de ser usados. Tente de novo.");
 
