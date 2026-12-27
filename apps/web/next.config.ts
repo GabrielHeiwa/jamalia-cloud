@@ -19,8 +19,13 @@ const csp = [
 const config: NextConfig = {
   // Gera um servidor Node enxuto em .next/standalone, usado na imagem Docker.
   output: "standalone",
-  // Até 100 MiB de arquivos mais o envelope multipart.
-  experimental: { proxyClientMaxBodySize: 101 * 1024 * 1024 },
+  experimental: {
+    // Até 100 MiB de arquivos mais o envelope multipart.
+    proxyClientMaxBodySize: 101 * 1024 * 1024,
+    // Publicar e voltar esperam o servidor reiniciar (a API desiste em 3 minutos). O padrão do Next
+    // corta o repasse para a API em 30 s, e a tela daria erro com a revisão já publicada.
+    proxyTimeout: 4 * 60_000,
+  },
   outputFileTracingRoot: new URL("../..", import.meta.url).pathname,
   poweredByHeader: false,
   reactStrictMode: true,

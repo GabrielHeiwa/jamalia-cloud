@@ -97,6 +97,8 @@ export function ConfirmarMudancas({
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  // Com reinício, a API só responde depois que o servidor ligou de novo (até uns 3 minutos).
+  const demora = sending && comparison.needs === "restart";
   // Prévia nova (ex.: depois de um 409) pede a confirmação de novo, inclusive a da versão antiga.
   // biome-ignore lint/correctness/useExhaustiveDependencies: zera quando a prévia muda.
   useEffect(() => setDowngrade(false), [comparison]);
@@ -162,6 +164,13 @@ export function ConfirmarMudancas({
             <span className="hint">Aparece no histórico de revisões.</span>
           </div>
         )}
+        {demora && (
+          <p className="notice notice-info" role="status">
+            <RotateCw />
+            Aplicando. Se o servidor estiver ligado, o painel espera ele reiniciar e ligar com as mudanças:
+            pode levar até 3 minutos.
+          </p>
+        )}
         {error && (
           <p className="notice notice-error" role="alert">
             <CircleAlert />
@@ -177,7 +186,7 @@ export function ConfirmarMudancas({
             className="btn btn-primary"
             disabled={sending || !comparison.changes.length || (comparison.downgrade && !downgrade)}
           >
-            {sending ? "Aguarde…" : confirmLabel}
+            {sending ? (demora ? "Aplicando…" : "Aguarde…") : confirmLabel}
           </button>
         </div>
       </form>

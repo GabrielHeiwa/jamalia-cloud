@@ -29,8 +29,9 @@ export interface Comparison {
   reasons: string[];
   downgrade: boolean;
 }
-/** Prévia de voltar: a versão vai junto no pedido, para a API saber que nada mudou desde então. */
+/** Prévia de voltar: a revisão base e a versão vão juntas no pedido, para a API saber que nada mudou. */
 export interface Preview extends Comparison {
+  baseRevision: number;
   version: string;
 }
 export interface Draft extends Comparison {

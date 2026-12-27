@@ -8,10 +8,12 @@
 //   GET  /e2e/pedidos  lista, em ordem, o que a API pediu (criar, gravar, ligar, desligar, apagar)
 //   POST /e2e/arquivo?uuid=&file=  põe um arquivo no disco do servidor, como a instalação do Paper
 //   GET  /e2e/arquivo?uuid=&file=  mostra o arquivo como ficou no disco (o painel nunca vê assim)
+//   POST /e2e/lento?ms=  o reinício demora mais para ligar, como um mundo grande (0 volta ao normal)
 const http = require("node:http");
 
 const GB = 1024 ** 3;
 const ESPERA_MS = 2_500;
+let lento = 0;
 const sistema = {
   "/api/system": { version: "1.0.0-e2e" },
   "/api/system/utilization": { memory_total: 16 * GB, disk_total: 200 * GB, disk_used: 40 * GB },
@@ -150,7 +152,7 @@ async function api(req, res, url) {
         ["stopping", 0],
         ["offline", ESPERA_MS],
         ["starting", 0],
-        ["running", ESPERA_MS],
+        ["running", ESPERA_MS + lento],
       ]);
     return res.writeHead(202).end();
   }
@@ -200,6 +202,10 @@ http
       return res.writeHead(204).end();
     }
     if (req.method === "GET" && url.pathname === "/e2e/pedidos") return json(res, 200, pedidos);
+    if (req.method === "POST" && url.pathname === "/e2e/lento") {
+      lento = Number(url.searchParams.get("ms")) || 0;
+      return res.writeHead(204).end();
+    }
     if (url.pathname === "/e2e/arquivo") {
       const uuid = url.searchParams.get("uuid") ?? "";
       if (req.method === "POST") disco(uuid).set(caminho(url), await ler(req));

@@ -101,3 +101,81 @@ test("publicar com a API real grava no disco e o painel nunca mostra a senha", a
   await apagar.getByRole("button", { name: "Apagar servidor" }).click();
   await expect(page).toHaveURL(/\/servidores$/);
 });
+
+// Rodada 3: com o servidor ligado, a API só responde depois que ele reinicia de verdade. Um mundo
+// grande passa dos 30 s em que o Next cortava o repasse; e voltar com rascunho novo pede outra confirmação.
+test("publicar e voltar com o servidor ligado esperam o reinício real", async ({ page }) => {
+  test.setTimeout(150_000);
+  const nomeLigado = "Mundo ligado das revisões";
+  await page.goto("/entrar");
+  await page.getByLabel("Usuário").fill(dono.username);
+  await page.getByLabel("Senha").fill(dono.password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page).toHaveURL(/\/servidores$/);
+
+  await page.getByRole("link", { name: "Criar servidor" }).first().click();
+  await page.getByLabel("Nome").fill(nomeLigado);
+  await page.getByRole("checkbox", { name: /licença de uso do Minecraft/ }).check();
+  await page.getByRole("button", { name: "Criar servidor" }).click();
+  await expect(page).toHaveURL(/\/servidores\/[0-9a-f-]{36}$/);
+  const uuid = page.url().split("/").pop() ?? "";
+  await fetch(arquivo(uuid), {
+    method: "POST",
+    body: `motd=Mundo de teste\nmax-players=20\nrcon.password=${senhaAntiga}\n`,
+  });
+  await expect(page.locator("h1 + .status")).toHaveText("Ligado", { timeout: 20_000 });
+
+  // O Wings de teste demora 35 s a mais para ligar depois do reinício.
+  await fetch(`${wings}/e2e/lento?ms=35000`, { method: "POST" });
+  try {
+    await page.getByRole("link", { name: "Configurações" }).click();
+    await page.getByLabel("Valor de max-players").fill("12");
+    await botao(page, "Salvar rascunho").click();
+    await expect(page.getByText(/Há um rascunho salvo/)).toBeVisible();
+    await botao(page, "Publicar").click();
+    const dialogo = page.getByRole("dialog");
+    await dialogo.getByRole("button", { name: "Publicar" }).click();
+    await expect(dialogo.getByRole("button", { name: "Aplicando…" })).toBeDisabled();
+    await expect(
+      page.getByText("Publicado como revisão 2. O servidor reiniciou com as mudanças."),
+    ).toBeVisible({
+      timeout: 70_000,
+    });
+  } finally {
+    await fetch(`${wings}/e2e/lento?ms=0`, { method: "POST" });
+  }
+
+  // Voltar: outra aba salva um rascunho depois da prévia, e a API pede para conferir de novo.
+  await page.getByRole("link", { name: "Revisões", exact: true }).click();
+  await page
+    .getByRole("row")
+    .filter({ has: page.getByText("Revisão 1", { exact: true }) })
+    .getByRole("button", { name: "Ver" })
+    .click();
+  await botao(page, "Voltar para esta").click();
+  const voltar = page.getByRole("dialog");
+  await expect(voltar).toContainText("O painel cria a revisão 3");
+  const outra = await page.context().newPage();
+  await outra.goto(`/servidores/${uuid}/configuracoes`);
+  await outra.getByLabel("Valor de motd").fill("Mudado na outra aba");
+  await botao(outra, "Salvar rascunho").click();
+  await expect(outra.getByText(/Há um rascunho salvo/)).toBeVisible();
+  await outra.close();
+  await voltar.getByRole("button", { name: "Voltar para a revisão 1" }).click();
+  await expect(voltar.getByText("Algo mudou depois que você abriu esta janela.")).toBeVisible();
+  await voltar.getByRole("button", { name: "Voltar para a revisão 1" }).click();
+  await expect(page.getByText("Pronto: a revisão 3 usa as configurações da revisão 1.")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.locator("body")).not.toContainText("senha-");
+  const disco = await (await fetch(arquivo(uuid))).text();
+  expect(disco).toContain("max-players=20");
+  expect(disco).toContain(`rcon.password=${senhaAntiga}`);
+
+  await page.getByRole("link", { name: "Resumo" }).click();
+  await page.getByRole("button", { name: "Apagar servidor" }).click();
+  const apagar = page.getByRole("dialog", { name: "Apagar servidor?" });
+  await apagar.getByRole("textbox").fill(nomeLigado);
+  await apagar.getByRole("button", { name: "Apagar servidor" }).click();
+  await expect(page).toHaveURL(/\/servidores$/);
+});

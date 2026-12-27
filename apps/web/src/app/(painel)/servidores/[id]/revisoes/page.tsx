@@ -193,8 +193,17 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
             const { n, diff } = voltar;
             let p: Awaited<ReturnType<typeof r.restore>>;
             try {
-              p = await r.restore(n, { baseRevision: atual, version: diff.version, confirmDowngrade });
+              p = await r.restore(n, {
+                baseRevision: diff.baseRevision,
+                version: diff.version,
+                confirmDowngrade,
+              });
             } catch (err) {
+              // Revisão criada, mas não chegou ao servidor: a lista mostra o aviso com Aplicar de novo.
+              if (err instanceof ApiError && err.code === "revisao_nao_aplicada") {
+                setVoltar(undefined);
+                return acao(() => Promise.reject(err));
+              }
               if (!(err instanceof ApiError && DESATUALIZADA.has(err.code))) throw err;
               // A prévia mudou (outra revisão foi criada ou aplicada): a janela fica com a nova.
               setVoltar({ n, diff: await r.diff(n) });
@@ -211,8 +220,8 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
           }}
         >
           <p>
-            O painel cria a revisão {atual + 1} com as configurações da revisão {voltar.n}. O mundo e os
-            arquivos do jogo não mudam, e o rascunho das Configurações continua guardado.
+            O painel cria a revisão {voltar.diff.baseRevision + 1} com as configurações da revisão {voltar.n}.
+            O mundo e os arquivos do jogo não mudam, e o rascunho das Configurações continua guardado.
           </p>
         </ConfirmarMudancas>
       )}
