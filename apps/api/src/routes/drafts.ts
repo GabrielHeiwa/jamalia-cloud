@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { type Static, Type } from "@sinclair/typebox";
 import { eq } from "drizzle-orm";
@@ -65,7 +66,7 @@ type DraftRow = typeof serverDrafts.$inferSelect;
 type Server = typeof servers.$inferSelect;
 /** Versão do rascunho: muda a cada gravação e quando outra revisão é criada ou aplicada. */
 export const draftVersion = (current: RevisionRow, applied: number | null, draft: DraftRow | undefined) =>
-  fingerprint("rascunho", current.number, applied ?? current.number, draft?.updatedAt.getTime() ?? null);
+  fingerprint("rascunho", current.number, applied ?? current.number, draft?.version ?? null);
 
 /** Primeiro problema do rascunho, como [código, mensagem]; null se está tudo certo. */
 function problem(input: Static<typeof DraftInput>): [string, string] | null {
@@ -199,8 +200,9 @@ export const draftRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> 
             config: next,
             secretsEncrypted: sealSecrets(key, secrets, draftContext(server.id)),
             updatedBy: request.user?.username ?? null,
-            // Sempre mais novo que o anterior, para a versão do rascunho mudar a cada gravação.
-            updatedAt: new Date(Math.max(Date.now(), (draft?.updatedAt.getTime() ?? 0) + 1)),
+            updatedAt: new Date(),
+            // Nova a cada gravação, mesmo no mesmo milissegundo ou depois de descartar.
+            version: randomUUID(),
           };
           await db
             .insert(serverDrafts)
