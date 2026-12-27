@@ -153,6 +153,8 @@ export const serverRevisions = infra.table(
     authorName: text("author_name"),
     note: text("note"),
     restoredFrom: integer("restored_from"),
+    /** O efeito que o dono confirmou na prévia; aplicar de novo não passa dele sem nova confirmação. */
+    confirmedNeeds: text("confirmed_needs").$type<"nothing" | "live" | "restart" | "reinstall">(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.serverId, table.number] })],

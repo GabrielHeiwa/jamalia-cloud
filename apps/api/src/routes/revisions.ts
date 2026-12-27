@@ -137,10 +137,35 @@ const REWRITE =
 const UNREAD =
   "Não deu para ler o server.properties da máquina agora: se ele estiver diferente do que a revisão pede, o servidor também reinicia.";
 
+/** Na confirmação, a máquina não respondeu à leitura do server.properties: nada é feito. */
+export class Unread extends Error {}
+
 /**
- * A prévia inteira: o efeito conta também o server.properties da máquina, porque aplicar
- * reescreve o arquivo que estiver diferente e reinicia o servidor. A `version` junta a de
- * `base` com o efeito: se o disco mudar o efeito depois da prévia, publicar e voltar recusam.
+ * Soma ao efeito o server.properties da máquina, porque aplicar reescreve o arquivo que estiver
+ * diferente e reinicia o servidor. `strict` (confirmar): sem a leitura, `Unread`. `always`: lê
+ * mesmo sem mudanças (aplicar de novo); senão não há o que aplicar e publicar recusa.
+ */
+export async function withDisk(
+  db: Db,
+  target: RevisionTarget,
+  effect: Compared,
+  to: RevisionConfig,
+  toSecrets: Secrets,
+  { strict = false, always = false } = {},
+): Promise<Compared> {
+  // Reiniciar ou trocar o jar já está no efeito: o arquivo não muda o que a prévia promete.
+  const promises = effect.needs === "nothing" || effect.needs === "live";
+  if (!promises || (!always && effect.changes.length === 0)) return effect;
+  const rewrites = await rewritesProperties(db, target, to.properties, toSecrets);
+  if (rewrites === null && strict) throw new Unread("o server.properties não pôde ser lido");
+  const reason = rewrites ? REWRITE : rewrites === null ? UNREAD : null;
+  const needs = withRewrite(effect.needs, rewrites === true);
+  return reason ? { ...effect, needs, reasons: [...effect.reasons, reason] } : effect;
+}
+
+/**
+ * A prévia inteira, com o arquivo da máquina. A `version` junta a de `base` com o efeito: se o
+ * disco mudar o efeito depois da prévia, publicar e voltar recusam.
  */
 export async function previewOf(
   db: Db,
@@ -148,17 +173,10 @@ export async function previewOf(
   to: RevisionConfig,
   toSecrets: Secrets,
   base: string,
+  strict = false,
 ) {
-  let effect = await effectOf(db, target.key, target, to, toSecrets);
-  // Reiniciar ou trocar o jar já está no efeito: o arquivo não muda o que a prévia promete.
-  // Sem mudança nenhuma não há o que aplicar (publicar e voltar recusam com `sem_mudancas`).
-  const promises = effect.needs === "nothing" || effect.needs === "live";
-  if (promises && effect.changes.length > 0) {
-    const rewrites = await rewritesProperties(db, target, to.properties, toSecrets);
-    const reason = rewrites ? REWRITE : rewrites === null ? UNREAD : null;
-    const needs = withRewrite(effect.needs, rewrites === true);
-    if (reason) effect = { ...effect, needs, reasons: [...effect.reasons, reason] };
-  }
+  const direct = await effectOf(db, target.key, target, to, toSecrets);
+  const effect = await withDisk(db, target, direct, to, toSecrets, { strict });
   return { ...effect, baseRevision: target.current.number, version: fingerprint(base, effect.needs) };
 }
 
