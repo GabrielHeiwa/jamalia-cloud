@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { serverDrafts } from "../src/db/schema.js";
 import { latestRevision } from "../src/revisions/store.js";
-import { db, type Harness, prepare, start, stop, wings } from "./apoio-revisoes.js";
+import { db, type Harness, nextRevision, prepare, start, stop, wings } from "./apoio-revisoes.js";
 
 const PROPERTIES =
   "motd=Servidor dos amigos\nserver-port=25601\ndifficulty=normal\nenable-rcon=true\nrcon.password=segredo-do-rcon\n";
@@ -35,6 +35,7 @@ describe("rascunho (E2-01)", () => {
     expect(draft.json()).toEqual({
       saved: false,
       baseRevision: 1,
+      version: expect.stringMatching(/^[0-9a-f]{16}$/),
       config: {
         minecraftVersion: "1.21.4",
         paperBuild: 232,
@@ -49,8 +50,55 @@ describe("rascunho (E2-01)", () => {
       updatedBy: null,
       changes: [],
       needs: "nothing",
+      reasons: [],
       downgrade: false,
     });
+  });
+
+  it("cada gravação muda a versão do rascunho; ler de novo não muda", async () => {
+    h = await prepare(PROPERTIES);
+    const empty = (await h.api("GET", "/draft")).json().version;
+    const first = (await save({ memoryMb: 4096 })).json().version;
+    const again = (await save({ memoryMb: 4096 })).json().version;
+    expect(new Set([empty, first, again]).size).toBe(3);
+    expect((await h.api("GET", "/draft")).json().version).toBe(again);
+    await h.api("DELETE", "/draft");
+    expect((await h.api("GET", "/draft")).json().version).toBe(empty);
+  });
+
+  it("depois de uma publicação que não chegou ao servidor, a prévia conta o pendente", async () => {
+    h = await prepare(PROPERTIES);
+    await h.api("GET", "/draft");
+    // A revisão 2 trocou a memória, mas o servidor ficou na revisão 1.
+    await nextRevision(h, { memoryMb: 4096 }, { "rcon.password": "segredo-do-rcon" });
+    const pending =
+      "O servidor ainda está na revisão 1: a revisão 2 não chegou a ele, e o que ficou pendente entra junto.";
+    expect((await h.api("GET", "/draft")).json()).toMatchObject({
+      baseRevision: 2,
+      changes: [],
+      needs: "restart",
+      reasons: [pending],
+    });
+    // Mudar só a CPU valeria na hora, mas a memória pendente pede reiniciar.
+    expect((await save({ memoryMb: 4096, cpuPercent: 150 })).json()).toMatchObject({
+      changes: [{ kind: "setting", key: "cpuPercent", change: "changed", from: null, to: 150 }],
+      needs: "restart",
+      reasons: [pending],
+    });
+  });
+
+  it("recusa caracteres de controle e não mostra pedaço de senha em duas linhas", async () => {
+    h = await prepare(`${PROPERTIES}rcon.password=parte\\\n    MARCA-FINAL\n`);
+    for (const motd of ["pre\0pos", "a\u0007b", "a\u007fb"]) {
+      expect(await error({ properties: { ...DRAFT.properties, motd } })).toEqual([400, "valor_invalido"]);
+    }
+    expect(await error({ secrets: { "rcon.password": "pre\0pos" } })).toEqual([400, "valor_invalido"]);
+    const draft = await h.api("GET", "/draft");
+    expect(draft.json().saved).toBe(false);
+    expect(draft.json().config.properties).toEqual(DRAFT.properties);
+    const saved = await save({ properties: { ...DRAFT.properties, motd: "a\tb" } });
+    expect(saved.statusCode).toBe(200);
+    expect(draft.body + saved.body).not.toContain("MARCA");
   });
 
   it("salvar grava só o rascunho e mostra as diferenças, sem o valor das senhas", async () => {
