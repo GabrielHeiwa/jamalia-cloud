@@ -45,7 +45,8 @@ const Base = {
 // Sem caracteres de controle: o NUL nem cabe no banco, e a nota vira a mensagem do commit.
 const Note = Type.String({ maxLength: 200, pattern: "^[^\\x00-\\x1f\\x7f]*$" });
 const Errors = { 401: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody };
-const OLDER_VERSION = "Voltar para uma versão mais antiga do Minecraft pode estragar o mundo. Confirme para seguir.";
+const OLDER_VERSION =
+  "Voltar para uma versão mais antiga do Minecraft pode estragar o mundo. Confirme para seguir.";
 
 interface Release {
   config: RevisionConfig;
