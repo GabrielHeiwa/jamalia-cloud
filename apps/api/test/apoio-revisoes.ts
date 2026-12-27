@@ -255,12 +255,21 @@ export async function nextRevision(h: Harness, change: Partial<RevisionConfig>, 
   const repos = new RevisionRepos(h.config.revisionsDir);
   const key = h.config.secretKey ?? Buffer.alloc(0);
   const meta = { authorId: null, authorName: "dono", note: null, restoredFrom: null, message: "teste" };
-  await serial(h.serverId, async () => {
+  return serial(h.serverId, async () => {
     const last = (await latestRevision(db, h.serverId)) as RevisionRow;
-    await addRevision(db, repos, key, h.serverId, {
+    return addRevision(db, repos, key, h.serverId, {
       ...meta,
       config: { ...last.config, ...change },
       secrets,
     });
   });
+}
+
+/** A revisão 1, lida da máquina pela API, e a seguinte com `change`; zera os pedidos ao Wings. */
+export async function firstAndNext(h: Harness, change: Partial<RevisionConfig>, secrets?: Secrets) {
+  await h.api("GET", "/revisions");
+  const first = (await latestRevision(db, h.serverId)) as RevisionRow;
+  const second = await nextRevision(h, change, secrets);
+  wings.calls = [];
+  return { first, second };
 }
