@@ -1,12 +1,24 @@
 "use client";
 
-import { CircleAlert, Download, FileText, Folder, Upload } from "lucide-react";
+import { CircleAlert, Download, FileText, Folder, Lock, Upload } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { Ferramenta } from "../ferramenta";
 import styles from "../servidor.module.css";
-import { baixar, enviar, type Item, ler, limiteEditor, listar, mib, salvar } from "./arquivos";
+import {
+  baixar,
+  enviar,
+  type Gerenciado,
+  gerenciado,
+  type Item,
+  ler,
+  limiteEditor,
+  listar,
+  mib,
+  salvar,
+} from "./arquivos";
 import css from "./lista.module.css";
 
 function Arquivos({ id }: { id: string }) {
@@ -14,7 +26,8 @@ function Arquivos({ id }: { id: string }) {
   const input = useRef<HTMLInputElement>(null);
   const [path, setPath] = useState("/");
   const [items, setItems] = useState<Item[]>();
-  const [editor, setEditor] = useState<{ item: Item; text: string }>();
+  const [managed, setManaged] = useState<Gerenciado[]>([]);
+  const [editor, setEditor] = useState<{ item: Item; text: string; managed?: Gerenciado }>();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState("");
@@ -60,7 +73,8 @@ function Arquivos({ id }: { id: string }) {
   const pasta = useCallback(
     async (next: string) => {
       const rows = await listar(id, next);
-      setItems(rows);
+      setItems(rows.entries);
+      setManaged(rows.managed);
       setPath(next);
       setEditor(undefined);
     },
@@ -80,7 +94,7 @@ function Arquivos({ id }: { id: string }) {
     return executar(async () => {
       if (item.type === "directory") return pasta(item.path);
       const text = await ler(id, item.path);
-      setEditor({ item, text });
+      setEditor({ item, text, managed: gerenciado(managed, item) });
       setDraft(text);
     });
   }
@@ -163,13 +177,22 @@ function Arquivos({ id }: { id: string }) {
         </div>
       )}
       {(info || busy) && <span role="status">{busy ? "Aguarde…" : info}</span>}
+      {editor?.managed && (
+        <p className="notice notice-info">
+          <Lock />
+          <span>
+            Somente leitura. {editor.managed.message}{" "}
+            <Link href={`/servidores/${id}/configuracoes`}>Abrir Configurações</Link>
+          </span>
+        </p>
+      )}
       {editor ? (
         <>
           <textarea
             className={`input ${css.editor}`}
             aria-label="Conteúdo"
             spellCheck={false}
-            readOnly={busy}
+            readOnly={busy || !!editor.managed}
             value={draft}
             onChange={(e) => {
               setDraft(e.target.value);
@@ -181,20 +204,22 @@ function Arquivos({ id }: { id: string }) {
               <Download />
               Baixar
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy || !dirty}
-              onClick={() =>
-                executar(async () => {
-                  await salvar(id, editor.item.path, draft);
-                  setEditor({ ...editor, text: draft });
-                  setInfo("Arquivo salvo.");
-                })
-              }
-            >
-              Salvar
-            </button>
+            {!editor.managed && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || !dirty}
+                onClick={() =>
+                  executar(async () => {
+                    await salvar(id, editor.item.path, draft);
+                    setEditor({ ...editor, text: draft });
+                    setInfo("Arquivo salvo.");
+                  })
+                }
+              >
+                Salvar
+              </button>
+            )}
           </div>
         </>
       ) : (

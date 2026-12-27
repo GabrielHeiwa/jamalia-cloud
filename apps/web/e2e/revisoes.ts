@@ -242,3 +242,24 @@ export async function revisoesFalsas(
     },
   };
 }
+
+/** server.properties na pasta inicial, com o `managed` que a API manda para ele. */
+export function arquivoGerenciado(page: Page) {
+  return page.route(new RegExp(`/api/v1/servers/${id}/files\\?path=%2F$`), (route) =>
+    route.fulfill({
+      json: {
+        path: "/",
+        entries: [
+          { name: "server.properties", path: "server.properties", type: "file", size: 60, editable: true },
+        ],
+        managed: [
+          {
+            path: "/server.properties",
+            editIn: "settings",
+            message: "Edite pelas Configurações do servidor.",
+          },
+        ],
+      },
+    }),
+  );
+}
