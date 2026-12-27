@@ -47,8 +47,7 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
   }, [r, state]);
   const { data: dados, error, reload } = useResource(carregar);
   const [aberta, setAberta] = useState<number>();
-  // `base` vem com a prévia de um 409; sem ela, vale a revisão atual da lista.
-  const [voltar, setVoltar] = useState<{ n: number; diff: Preview; base?: number }>();
+  const [voltar, setVoltar] = useState<{ n: number; diff: Preview }>();
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
@@ -201,15 +200,15 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
           confirmLabel={`Voltar para a revisão ${voltar.n}`}
           onClose={() => setVoltar(undefined)}
           onConfirm={async (confirmDowngrade) => {
-            const { n, diff, base = atual } = voltar;
+            const { n, diff } = voltar;
             let p: Awaited<ReturnType<typeof r.restore>>;
             try {
-              p = await r.restore(n, { baseRevision: base, version: diff.version, confirmDowngrade });
+              p = await r.restore(n, { baseRevision: atual, version: diff.version, confirmDowngrade });
             } catch (err) {
               // O efeito mudou e a API mandou a prévia de agora: a janela mostra esta e pede de novo.
               const agora = previaNova(err);
               if (agora) {
-                setVoltar({ n, diff: agora, base: agora.baseRevision });
+                setVoltar({ n, diff: agora });
                 await reload();
                 throw new Error(
                   `Algo mudou depois que você abriu esta janela.${efeitoMudou(diff.needs, agora.needs)} Confira a prévia nova e confirme de novo.`,
