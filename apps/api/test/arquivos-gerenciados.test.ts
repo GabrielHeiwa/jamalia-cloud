@@ -94,4 +94,27 @@ describe("esconder senhas do server.properties", () => {
       "rcon.password=********\nmotd=a\\\\\nfim=1\n",
     );
   });
+
+  it("lê as entradas como o Java: chave quebrada, só \\r e comentário com barra", () => {
+    // A chave rcon.password chega partida em duas linhas, e o arquivo usa só \r.
+    expect(maskSecrets("rcon.pass\\\n  word=segredo\nmotd=a\\\n  rcon.password=fica\n")).toBe(
+      "rcon.password=********\nmotd=a\\\n  rcon.password=fica\n",
+    );
+    expect(maskSecrets("a=1\rrcon.password segredo\r")).toBe("a=1\rrcon.password=********\r");
+    expect(maskSecrets("# nota\\\nrcon.password=x\n")).toBe("# nota\\\nrcon.password=********\n");
+  });
+});
+
+describe("baixar o server.properties", () => {
+  it("vem com as senhas escondidas, também em várias linhas, e com o tamanho certo", async () => {
+    h = await prepare(`motd=Oi\nrcon.password=parte\\\n    MARCA-FINAL\nenable-rcon=true\n`);
+    const got = await files("/download?path=/server.properties");
+    expect(got.statusCode).toBe(200);
+    expect(got.body).toBe("motd=Oi\nrcon.password=********\nenable-rcon=true\n");
+    expect(Number(got.headers["content-length"])).toBe(Buffer.byteLength(got.body));
+    expect(got.headers["content-disposition"]).toContain('filename="server.properties"');
+    // Fora da raiz, o arquivo desce como está.
+    wings.disk.set("config/server.properties", "rcon.password=fica\n");
+    expect((await files("/download?path=config/server.properties")).body).toBe("rcon.password=fica\n");
+  });
 });

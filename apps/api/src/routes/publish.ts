@@ -7,7 +7,7 @@ import type { Db } from "../db/client.js";
 import { type RevisionConfig, serverDrafts, serverRevisions, servers } from "../db/schema.js";
 import { ApplyFailed, applyRevision } from "../revisions/apply.js";
 import { compare } from "../revisions/compare.js";
-import { RevisionRepos } from "../revisions/git.js";
+import { HistoryUnavailable, RevisionRepos } from "../revisions/git.js";
 import {
   addRevision,
   draftContext,
@@ -19,33 +19,40 @@ import {
   serial,
 } from "../revisions/store.js";
 import { requireUser } from "./auth.js";
+import { draftVersion } from "./drafts.js";
 import { apiError, ErrorBody } from "./errors.js";
-import { RevisionSummary, type RevisionTarget, summary, withRevisions } from "./revisions.js";
+import {
+  effectOf,
+  historyDown,
+  RevisionSummary,
+  type RevisionTarget,
+  restoreVersion,
+  summary,
+  withRevisions,
+} from "./revisions.js";
 
 const Params = Type.Object({ serverId: Type.String({ format: "uuid" }) });
-const RevisionParams = Type.Object({
-  serverId: Type.String({ format: "uuid" }),
-  number: Type.Integer({ minimum: 1 }),
-});
+const RevisionParams = Type.Object({ ...Params.properties, number: Type.Integer({ minimum: 1 }) });
 const Published = Type.Object({
   revision: RevisionSummary,
-  applied: Type.Union([
-    Type.Literal("next_start"),
-    Type.Literal("live"),
-    Type.Literal("restarted"),
-    Type.Literal("reinstalling"),
-  ]),
+  applied: Type.Union(["next_start", "live", "restarted", "reinstalling"].map((v) => Type.Literal(v))),
 });
 const Base = {
   baseRevision: Type.Integer({ minimum: 1 }),
+  version: Type.String({ maxLength: 100 }),
   confirmDowngrade: Type.Boolean({ default: false }),
 };
+// Sem caracteres de controle: o NUL nem cabe no banco, e a nota vira a mensagem do commit.
+const Note = Type.String({ maxLength: 200, pattern: "^[^\\x00-\\x1f\\x7f]*$" });
 const Errors = { 401: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody };
 
 interface Release {
   config: RevisionConfig;
   secrets: Secrets;
   baseRevision: number;
+  /** A `version` da prévia que a pessoa viu e como calcular a de agora. */
+  version: string;
+  versionNow: (current: RevisionRow, applied: number | null) => string;
   confirmDowngrade: boolean;
   note: string | null;
   restoredFrom: number | null;
@@ -84,12 +91,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     } catch (error) {
       if (!(error instanceof ApplyFailed)) throw error;
       reply.log.warn({ err: error, server: server.id }, "revisão criada, mas não aplicada");
-      return apiError(
-        reply,
-        502,
-        "revisao_nao_aplicada",
-        "A revisão foi criada, mas a máquina não respondeu. Tente aplicar de novo.",
-      );
+      return apiError(reply, 502, "revisao_nao_aplicada", "Criada, mas não aplicada. Tente aplicar de novo.");
     }
   }
 
@@ -101,23 +103,19 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     input: Release,
     after?: () => Promise<unknown>,
   ) {
-    const { server, machine, key } = target;
+    const { machine, key } = target;
+    const server = (await fresh(target.server.id)) ?? target.server;
     const current = (await latestRevision(db, server.id)) as RevisionRow;
-    if ((await fresh(server.id))?.state === "installing") return installing(reply);
+    if (server.state === "installing") return installing(reply);
     if (current.number !== input.baseRevision) {
-      return apiError(
-        reply,
-        409,
-        "revisao_desatualizada",
-        `A revisão ${current.number} entrou antes. Veja as diferenças de novo.`,
-      );
+      return apiError(reply, 409, "revisao_desatualizada", `A revisão ${current.number} entrou antes.`);
     }
-    const { needs, downgrade } = compare(
-      current.config,
-      secretsOf(key, current),
-      input.config,
-      input.secrets,
-    );
+    if (input.versionNow(current, server.appliedRevision) !== input.version) {
+      return apiError(reply, 409, "previa_desatualizada", "Algo mudou depois da prévia. Veja de novo.");
+    }
+    const { needs } = compare(current.config, secretsOf(key, current), input.config, input.secrets);
+    // A versão mais antiga conta também da revisão aplicada, se a última não chegou ao servidor.
+    const { downgrade } = await effectOf(db, key, { server, current }, input.config, input.secrets);
     if (needs === "nothing") {
       return apiError(reply, 409, "sem_mudancas", "Não há mudanças em relação à revisão atual.");
     }
@@ -146,7 +144,8 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
       note: input.note,
       restoredFrom: input.restoredFrom,
       message: input.message,
-    });
+    }).catch((error: unknown) => (error instanceof HistoryUnavailable ? error : Promise.reject(error)));
+    if (row instanceof HistoryUnavailable) return historyDown(reply, row);
     await after?.();
     return apply(reply, target, row, 201);
   }
@@ -156,7 +155,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     {
       schema: {
         params: Params,
-        body: Type.Object({ ...Base, note: Type.Optional(Type.String({ maxLength: 200 })) }),
+        body: Type.Object({ ...Base, note: Type.Optional(Note) }),
         response: { 201: Published, 400: ErrorBody, ...Errors },
       },
     },
@@ -173,6 +172,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
             target,
             {
               ...request.body,
+              versionNow: (current, applied) => draftVersion(current, applied, draft),
               config: draft.config,
               secrets: openSecrets(target.key, draft.secretsEncrypted, draftContext(serverId)),
               note,
@@ -223,6 +223,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
           if (!old) return apiError(reply, 404, "nao_encontrado", "Revisão não encontrada.");
           return release(request, reply, target, {
             ...request.body,
+            versionNow: (current, applied) => restoreVersion(number, current.number, applied),
             config: old.config,
             secrets: secretsOf(target.key, old),
             note: null,

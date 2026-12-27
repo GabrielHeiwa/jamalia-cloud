@@ -79,22 +79,28 @@ export async function addRevision(
     author: input.authorName,
     message: input.message,
   });
-  const [row] = await db
-    .insert(serverRevisions)
-    .values({
-      serverId,
-      number,
-      config: input.config,
-      secretsEncrypted: sealSecrets(key, input.secrets, revisionContext(serverId, number)),
-      commit,
-      authorId: input.authorId,
-      authorName: input.authorName,
-      note: input.note,
-      restoredFrom: input.restoredFrom,
-    })
-    .returning();
-  if (!row) throw new Error("revisão não gravada");
-  return row;
+  try {
+    const [row] = await db
+      .insert(serverRevisions)
+      .values({
+        serverId,
+        number,
+        config: input.config,
+        secretsEncrypted: sealSecrets(key, input.secrets, revisionContext(serverId, number)),
+        commit,
+        authorId: input.authorId,
+        authorName: input.authorName,
+        note: input.note,
+        restoredFrom: input.restoredFrom,
+      })
+      .returning();
+    if (!row) throw new Error("revisão não gravada");
+    return row;
+  } catch (error) {
+    // O banco não gravou: o commit sai do git (se falhar, o próximo commit volta ao do banco).
+    await repos.undo(serverId, last?.commit ?? null).catch(() => {});
+    throw error;
+  }
 }
 
 /** Configuração que o servidor tem hoje nas colunas, sem o server.properties. */
