@@ -224,7 +224,7 @@ function montar(
   };
 }
 
-function Configuracoes({ id }: { id: string }) {
+function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise<void> }) {
   const r = useMemo(() => revisoes(id), [id]);
   const { data, error, reload } = useResource(
     // A lista só diz se a revisão mais nova já chegou ao servidor; sem ela, a tela segue.
@@ -350,7 +350,8 @@ function Configuracoes({ id }: { id: string }) {
             avisar(err.message, true);
             setAberto(false);
           } finally {
-            await reload();
+            // O topo mostra na hora o estado depois do reinício, sem esperar a próxima leitura.
+            await Promise.all([reload(), atualizar()]);
           }
         }}
       >
@@ -361,5 +362,9 @@ function Configuracoes({ id }: { id: string }) {
 }
 
 export default function ConfiguracoesPage() {
-  return <Ferramenta>{(server) => <Configuracoes id={server.id} key={server.id} />}</Ferramenta>;
+  return (
+    <Ferramenta>
+      {(server, atualizar) => <Configuracoes id={server.id} atualizar={atualizar} key={server.id} />}
+    </Ferramenta>
+  );
 }
