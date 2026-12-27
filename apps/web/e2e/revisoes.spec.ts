@@ -126,3 +126,46 @@ test("chave repetida avisa e não salva", async ({ page }) => {
   await expect(page.getByText(/Há um rascunho salvo .* com 1 mudança\./)).toBeVisible();
   await expect(page.getByLabel("Valor de motd")).toHaveValue("Outro nome");
 });
+
+// Rodada 2 (#44): Publicar manda a versão da prévia que mostrou; se ela mudou, mostra a nova.
+test("rascunho que muda com a janela aberta pede nova confirmação", async ({ page }) => {
+  await abrir(page);
+  const falso = await revisoesFalsas(page);
+  await page.getByRole("link", { name: "Configurações" }).click();
+  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await botao(page, "Salvar rascunho").click();
+  await expect(page.getByText(/Há um rascunho salvo .* com 1 mudança\./)).toBeVisible();
+  await botao(page, "Publicar").click();
+  const dialogo = page.getByRole("dialog");
+  await expect(dialogo.getByRole("row", { name: /Memória\s*4 GB\s*6 GB/ })).toBeVisible();
+  await expect(dialogo.getByRole("row", { name: /Limite de CPU/ })).toHaveCount(0);
+
+  falso.editarPorFora({ memoryMb: 6144, cpuPercent: 170 });
+  await dialogo.getByRole("button", { name: "Publicar" }).click();
+  await expect(
+    dialogo.getByText("O rascunho mudou depois que você abriu esta janela. Confira a prévia nova"),
+  ).toBeVisible();
+  await expect(dialogo.getByRole("row", { name: /Limite de CPU\s*Padrão\s*170%/ })).toBeVisible();
+  await expect(page.getByText("Publicado como revisão")).toHaveCount(0);
+  await fotos(page, "35-previa-nova");
+
+  await dialogo.getByRole("button", { name: "Publicar" }).click();
+  await expect(
+    page.getByText("Publicado como revisão 2. O servidor reiniciou com as mudanças."),
+  ).toBeVisible();
+  await expect(page.getByLabel(/Limite de CPU/)).toHaveValue("170");
+});
+
+test("a prévia explica o efeito, inclusive o que ficou pendente", async ({ page }) => {
+  const pendente =
+    "O servidor ainda está na revisão 1: a revisão 2 não chegou a ele, e o que ficou pendente entra junto.";
+  await abrir(page);
+  await revisoesFalsas(page, { motivos: [pendente] });
+  await page.getByRole("link", { name: "Configurações" }).click();
+  await page.getByLabel("Valor de max-players").fill("12");
+  await botao(page, "Salvar rascunho").click();
+  await expect(page.getByText(/Há um rascunho salvo .* com 1 mudança\./)).toBeVisible();
+  await botao(page, "Publicar").click();
+  await expect(page.getByRole("dialog").getByText(pendente)).toBeVisible();
+  await fotos(page, "36-motivos");
+});

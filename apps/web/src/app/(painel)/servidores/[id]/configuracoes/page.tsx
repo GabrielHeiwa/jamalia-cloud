@@ -12,6 +12,7 @@ import { APLICADO, ConfirmarMudancas } from "../mudancas";
 import styles from "../servidor.module.css";
 import css from "./configuracoes.module.css";
 
+const DESATUALIZADA = new Set(["previa_desatualizada", "revisao_desatualizada"]);
 const MEMORIAS = [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384];
 type Linha = { id: number; key: string; value: string; guardada: boolean };
 let proximo = 0;
@@ -310,12 +311,18 @@ function Configuracoes({ id }: { id: string }) {
           try {
             const p = await r.publish({
               baseRevision: draft.baseRevision,
+              version: draft.version,
               confirmDowngrade,
               note: note || undefined,
             });
             setInfo(`Publicado como revisão ${p.revision.number}. ${APLICADO[p.applied]}`);
             setAberto(false);
           } catch (err) {
+            // A prévia mudou (outra gravação ou outra revisão): a janela fica aberta com a nova.
+            if (err instanceof ApiError && DESATUALIZADA.has(err.code))
+              throw new Error(
+                "O rascunho mudou depois que você abriu esta janela. Confira a prévia nova e publique de novo.",
+              );
             if (!(err instanceof ApiError && err.code === "revisao_nao_aplicada")) throw err;
             setFalha(err.message);
             setAberto(false);
