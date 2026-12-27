@@ -328,7 +328,7 @@ test("voltar usa a revisão base da prévia, mesmo com a lista velha", async ({ 
   await botao(page, "Voltar para esta").click();
   const dialogo = page.getByRole("dialog");
   await expect(dialogo).toContainText("O painel cria a revisão 4");
-  await expect(dialogo.getByRole("row", { name: /Memória\s*8 GB\s*4 GB/ })).toBeVisible();
+  await expect(dialogo.getByRole("row", { name: /Memória\s*8\.192 MiB \(8 GB\)\s*4\.096 MiB \(4 GB\)/ })).toBeVisible();
   await dialogo.getByRole("button", { name: "Voltar para a revisão 1" }).click();
   await expect(page.getByText("Pronto: a revisão 4 usa as configurações da revisão 1.")).toBeVisible();
   await expect(page.getByText("Algo mudou")).toHaveCount(0);
