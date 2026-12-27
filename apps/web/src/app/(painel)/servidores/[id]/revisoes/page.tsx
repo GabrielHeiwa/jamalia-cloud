@@ -5,10 +5,10 @@ import { useCallback, useMemo, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import type { ServerState } from "@/lib/api";
 import { ApiError } from "@/lib/api";
-import { type Preview, revisoes, type ServerConfig } from "@/lib/api/revisoes";
+import { type Preview, previaNova, revisoes, type ServerConfig } from "@/lib/api/revisoes";
 import { useResource } from "@/lib/use-resource";
 import { Ferramenta } from "../ferramenta";
-import { APLICADO, ConfirmarMudancas, NOMES, valor } from "../mudancas";
+import { APLICADO, ConfirmarMudancas, efeitoMudou, NOMES, valor } from "../mudancas";
 import styles from "../servidor.module.css";
 import css from "./revisoes.module.css";
 
@@ -90,7 +90,17 @@ function Revisoes({
             type="button"
             className="btn"
             onClick={() =>
-              acao(async () => `Revisão ${atual} aplicada. ${APLICADO[(await r.apply()).applied]}`)
+              acao(async () => {
+                try {
+                  return `Revisão ${atual} aplicada. ${APLICADO[(await r.apply()).applied]}`;
+                } catch (err) {
+                  // Aplicar de novo não tem prévia: sem memória livre, diz o que fazer.
+                  if (!(err instanceof ApiError && err.code === "memoria_insuficiente")) throw err;
+                  throw new Error(
+                    `${err.message} A revisão ${atual} continua pendente: diminua a memória de outro servidor desta máquina ou publique uma revisão com menos memória.`,
+                  );
+                }
+              })
             }
           >
             Aplicar de novo
@@ -212,6 +222,15 @@ function Revisoes({
               if (err instanceof ApiError && err.code === "revisao_nao_aplicada") {
                 setVoltar(undefined);
                 return acao(() => Promise.reject(err));
+              }
+              // O efeito mudou e a API mandou a prévia de agora: a janela mostra esta e pede de novo.
+              const agora = previaNova(err);
+              if (agora) {
+                setVoltar({ n, diff: agora });
+                await reload();
+                throw new Error(
+                  `Algo mudou depois que você abriu esta janela.${efeitoMudou(diff.needs, agora.needs)} Confira a prévia nova e confirme de novo.`,
+                );
               }
               if (!(err instanceof ApiError && DESATUALIZADA.has(err.code))) throw err;
               // A prévia mudou (outra revisão foi criada ou aplicada): a janela fica com a nova.

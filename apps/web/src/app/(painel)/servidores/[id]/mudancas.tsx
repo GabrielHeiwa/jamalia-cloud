@@ -4,7 +4,7 @@ import { CircleAlert, RotateCw } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import dialogo from "@/components/confirmar-apagar.module.css";
 import type { Change, Comparison, Needs, Published } from "@/lib/api/revisoes";
-import { memoria } from "@/lib/formato";
+import { mibExato } from "@/lib/formato";
 
 export const NOMES: Record<string, string> = {
   minecraftVersion: "Versão do Minecraft",
@@ -17,9 +17,10 @@ export const NOMES: Record<string, string> = {
 export function valor(c: Pick<Change, "key">, v: Change["from"]) {
   if (v === undefined) return "—";
   if (v === null) return "Padrão";
-  if (c.key === "memoryMb") return memoria(Number(v));
+  // Exato: 1.024 e 1.025 MiB não podem aparecer iguais na prévia nem no histórico.
+  if (c.key === "memoryMb") return mibExato(Number(v));
   if (c.key === "cpuPercent") return v === 0 ? "Sem limite" : `${v}% (${Number(v) / 100} núcleo)`;
-  if (c.key === "diskMb") return v === 0 ? "Sem limite" : memoria(Number(v));
+  if (c.key === "diskMb") return v === 0 ? "Sem limite" : mibExato(Number(v));
   return v === "" ? "(vazio)" : String(v);
 }
 
@@ -63,6 +64,10 @@ export const AVISOS: Record<Needs, string> = {
   reinstall:
     "A versão muda: o servidor desliga salvando o mundo, troca de versão e liga de novo se estava ligado. O mundo não é apagado.",
 };
+
+/** Depois de um 409 com a prévia nova: se o efeito no servidor mudou, diz qual é o de agora. */
+export const efeitoMudou = (antes: Needs, agora: Needs) =>
+  antes === agora ? "" : ` O efeito agora é outro: ${AVISOS[agora]}`;
 
 export const APLICADO: Record<Published["applied"], string> = {
   next_start: "Vale na próxima vez que o servidor ligar.",
@@ -131,6 +136,8 @@ export function ConfirmarMudancas({
       className={`${dialogo.dialog} ${dialogo.wide}`}
       aria-labelledby="mudancas-titulo"
       onClose={on.onClose}
+      // Esc também não fecha no meio do envio: a API já está aplicando e não tem como cancelar.
+      onCancel={(e) => sending && e.preventDefault()}
     >
       <form onSubmit={confirm} className={dialogo.body}>
         <h2 id="mudancas-titulo">{title}</h2>
@@ -164,11 +171,22 @@ export function ConfirmarMudancas({
             <span className="hint">Aparece no histórico de revisões.</span>
           </div>
         )}
-        {demora && (
+        {/* Um aviso só: com reinício, diz também quanto pode demorar. */}
+        {sending && (
           <p className="notice notice-info" role="status">
             <RotateCw />
-            Aplicando. Se o servidor estiver ligado, o painel espera ele reiniciar e ligar com as mudanças:
-            pode levar até 3 minutos.
+            <span className={dialogo.efeito}>
+              {demora && (
+                <span>
+                  Aplicando. Se o servidor estiver ligado, o painel espera ele reiniciar e ligar com as
+                  mudanças: pode levar até 3 minutos.
+                </span>
+              )}
+              <span>
+                Não dá para cancelar no meio: a mudança já está sendo aplicada e o resultado aparece nesta
+                tela quando terminar.
+              </span>
+            </span>
           </p>
         )}
         {error && (
@@ -178,7 +196,7 @@ export function ConfirmarMudancas({
           </p>
         )}
         <div className={dialogo.actions}>
-          <button type="button" className="btn" onClick={on.onClose}>
+          <button type="button" className="btn" onClick={on.onClose} disabled={sending}>
             Cancelar
           </button>
           <button
