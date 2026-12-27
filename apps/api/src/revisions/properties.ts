@@ -68,25 +68,31 @@ export function parseProperties(text: string): Record<string, string> {
 
 /** Valor pronto para uma linha `chave=valor`. */
 export const encode = (value: string) =>
-  value.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/^ /, "\\ ");
+  value
+    .replace(/\\/g, "\\\\")
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/^[ \t\f]/, "\\$&");
 
 /**
  * Grava `set` no texto do arquivo e tira as chaves de `remove`. Comentários e chaves que a
  * revisão não conhece (como as que o painel controla) ficam onde estão; chave nova vai no fim.
+ * Lê as entradas como o Java (`blocks`): uma senha em várias linhas sai inteira, sem sobrar
+ * pedaço dela como chave nova.
  */
 export function mergeProperties(text: string, set: Record<string, string>, remove: Iterable<string>) {
   // Chave repetida: o Java fica com a última linha; aqui fica uma só, com o valor novo.
   const removed = new Set(remove);
   const pending = new Map(Object.entries(set));
   const lines: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const key = entry(line)?.[0];
-    if (key === undefined) lines.push(line);
+  for (const block of blocks(text)) {
+    const key = entry(block.text)?.[0];
+    if (key === undefined) lines.push(...block.lines);
     else if (pending.has(key)) {
       lines.push(`${key}=${encode(pending.get(key) ?? "")}`);
       pending.delete(key);
       removed.add(key);
-    } else if (!removed.has(key)) lines.push(line);
+    } else if (!removed.has(key)) lines.push(...block.lines);
   }
   while (lines.length && lines[lines.length - 1] === "") lines.pop();
   for (const [key, value] of pending) lines.push(`${key}=${encode(value)}`);
