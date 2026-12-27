@@ -70,24 +70,23 @@ export function parseProperties(text: string): Record<string, string> {
 export const encode = (value: string) =>
   value.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/^ /, "\\ ");
 
-/** O server.properties para a tela, com o valor das senhas trocado por `********`. */
+/**
+ * O server.properties para a tela e o download, com o valor das senhas trocado por `********`.
+ * Lê as entradas como o Java (`blocks`): a senha some com todas as linhas dela, e o resto do
+ * arquivo fica como está, com as mesmas quebras de linha.
+ */
 export function maskSecrets(text: string): string {
-  let hiding = false;
-  return text
-    .split("\n")
-    .flatMap((line) => {
-      // Linha que termina em barra invertida continua o valor na de baixo: some junto com a senha.
-      const continues = /(^|[^\\])(\\\\)*\\\r?$/.test(line);
-      if (hiding) {
-        hiding = continues;
-        return [];
-      }
-      const key = entry(line.replace(/\r$/, ""))?.[0];
-      if (!key || !isSecretKey(key)) return [line];
-      hiding = continues;
-      return [`${key}=********${line.endsWith("\r") ? "\r" : ""}`];
-    })
-    .join("\n");
+  const ends = text.match(/\r\n|\r|\n/g) ?? [];
+  let line = 0;
+  let result = "";
+  for (const block of blocks(text)) {
+    const first = line;
+    line += block.lines.length;
+    const key = entry(block.text)?.[0];
+    if (key && isSecretKey(key)) result += `${key}=********${ends[line - 1] ?? ""}`;
+    else result += block.lines.map((text, i) => text + (ends[first + i] ?? "")).join("");
+  }
+  return result;
 }
 
 /** Separa o arquivo em chaves da revisão e senhas, sem as chaves que o painel controla. */

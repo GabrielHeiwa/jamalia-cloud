@@ -502,8 +502,9 @@ paths:
       tags: [Arquivos]
       summary: Baixa um arquivo
       description: |
-        Planejado (revisões): no `/server.properties`, o valor de cada senha vem como
-        `********` (como no editor); as senhas ficam só no servidor e cifradas no painel.
+        No `/server.properties` da raiz, o valor de cada senha vem como `********` (como no
+        editor), também quando segue em várias linhas; o `content-length` é o do arquivo já
+        escondido. As senhas ficam só no servidor e cifradas no painel.
       x-status: implementado
       responses:
         "200":
