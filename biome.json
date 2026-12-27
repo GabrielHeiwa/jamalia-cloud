@@ -14,6 +14,10 @@
       ],
       "formatter": { "enabled": false },
       "assist": { "actions": { "source": { "organizeImports": "off" } } }
+    },
+    {
+      "includes": ["apps/web/e2e/revisoes.spec.ts"],
+      "formatter": { "enabled": false }
     }
   ]
 }
