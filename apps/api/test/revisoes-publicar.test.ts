@@ -185,7 +185,7 @@ describe("voltar para uma revisão (E2-04, E2-05)", () => {
 });
 
 describe("publicar e voltar o que a prévia mostrou", () => {
-  it("recusa a prévia velha: rascunho salvo de novo ou servidor que recebeu a revisão depois", async () => {
+  it("recusa a prévia velha: rascunho salvo de novo ou servidor que recebeu a revisão depois (publicar e voltar)", async () => {
     h = await prepare(PROPERTIES);
     const seen = (await save({ cpuPercent: 120 })).json();
     await save({ memoryMb: 4096 });
@@ -200,6 +200,9 @@ describe("publicar e voltar o que a prévia mostrou", () => {
     expect((await h.api("POST", "/revisions/apply")).statusCode).toBe(200);
     const old = await restore(1, { baseRevision: 3, version: before });
     expect(old.json().error).toBe("previa_desatualizada");
+    const open = await version("/revisions/1/diff");
+    await save({ cpuPercent: 140 });
+    expect((await restore(1, { baseRevision: 3, version: open })).json().error).toBe("previa_desatualizada");
     expect(await applied()).toBe(3);
   });
 

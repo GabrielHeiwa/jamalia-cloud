@@ -23,12 +23,18 @@ export interface ApplyTarget {
 }
 
 export interface ApplyOptions {
-  /** Intervalo e prazo para o servidor desligar antes da troca do jar. */
+  /** Intervalo das consultas ao Wings e prazos para desligar (troca do jar) e reiniciar. */
   pollMs?: number;
   stopTimeoutMs?: number;
+  restartTimeoutMs?: number;
 }
 
-const ON = new Set(["starting", "running", "stopping"]);
+/** Prazos padrão; os testes encurtam. O Paper leva de segundos a um minuto para ligar. */
+export const applyDefaults: Required<ApplyOptions> = {
+  pollMs: 1000,
+  stopTimeoutMs: 90_000,
+  restartTimeoutMs: 180_000,
+};
 
 /** Colunas do servidor que vêm da revisão. */
 const columnsOf = (config: RevisionConfig) => ({
@@ -47,10 +53,20 @@ function wings({ server, machine, key }: ApplyTarget) {
     wingsFetch(machine, key, `/api/servers/${server.id}${path}`, call);
 }
 
-async function liveState(target: ApplyTarget): Promise<string> {
-  const body = (await (await wings(target)("")).json()) as { state?: unknown };
-  return typeof body.state === "string" ? body.state : "offline";
+/** Estado do servidor no Wings e há quantos ms o processo está ligado (null se não veio). */
+async function live(target: ApplyTarget) {
+  const body = (await (await wings(target)("")).json()) as {
+    state?: unknown;
+    utilization?: { uptime?: unknown };
+  };
+  const uptime = body.utilization?.uptime;
+  return {
+    state: typeof body.state === "string" ? body.state : "offline",
+    uptime: typeof uptime === "number" ? uptime : null,
+  };
 }
+const liveState = async (target: ApplyTarget) => (await live(target)).state;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const power = (target: ApplyTarget, action: "start" | "stop" | "restart") =>
   wings(target)("/power", { method: "POST", json: { action } });
@@ -69,19 +85,29 @@ async function readProperties(target: ApplyTarget) {
   }
 }
 
+/** Chaves e senhas que alguma revisão do servidor já teve: no arquivo, o painel cuida delas. */
+async function knownKeys(db: Db, target: ApplyTarget) {
+  const rows = await db.select().from(serverRevisions).where(eq(serverRevisions.serverId, target.server.id));
+  const keys = rows.flatMap((row) => [
+    ...Object.keys(row.config.properties),
+    ...Object.keys(secretsOf(target, row)),
+  ]);
+  return [...new Set(keys)];
+}
+
 /**
  * Deixa no server.properties da máquina as chaves e senhas de `to`, comparando com o que está
- * no disco. Só reescreve as linhas que mudam; comentários, as chaves que o painel controla e as
- * que a revisão não conhece ficam. Guarda em `undo` o texto de antes, lê de novo e confere.
+ * no disco. Só reescreve as linhas que mudam; sai do arquivo a chave conhecida (`known`) que `to`
+ * não tem, mesmo que tenha ficado de uma tentativa que falhou. Comentários, as chaves que o
+ * painel controla e as que nenhuma revisão conhece ficam. Guarda em `undo` o texto de antes,
+ * lê de novo e confere: nenhuma chave diferente e nenhuma a mais.
  */
-async function writeProperties(target: ApplyTarget, from: RevisionRow, to: RevisionRow, undo: Undo = {}) {
+async function writeProperties(target: ApplyTarget, known: string[], to: RevisionRow, undo: Undo = {}) {
   const text = await readProperties(target);
   const current = parseProperties(text);
   const wanted = { ...to.config.properties, ...secretsOf(target, to) };
   const set = Object.fromEntries(Object.entries(wanted).filter(([name, value]) => current[name] !== value));
-  const remove = [...Object.keys(from.config.properties), ...Object.keys(secretsOf(target, from))].filter(
-    (name) => !(name in wanted) && name in current,
-  );
+  const remove = known.filter((name) => !(name in wanted) && name in current);
   if (!Object.keys(set).length && !remove.length) return false;
   undo.text = text;
   await wings(target)(`/files/write?${FILE}`, { method: "POST", body: mergeProperties(text, set, remove) });
@@ -105,12 +131,45 @@ async function restoreProperties(target: ApplyTarget, text: string) {
   }
 }
 
-async function waitOffline(target: ApplyTarget, { pollMs = 1000, stopTimeoutMs = 90_000 }: ApplyOptions) {
+async function waitOffline(target: ApplyTarget, options: ApplyOptions) {
+  const { pollMs, stopTimeoutMs } = { ...applyDefaults, ...options };
   const until = Date.now() + stopTimeoutMs;
   while ((await liveState(target)) !== "offline") {
     if (Date.now() > until) throw new ApplyFailed("O servidor não desligou a tempo.");
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    await sleep(pollMs);
   }
+}
+
+/**
+ * Reinicia o servidor ligado e só volta quando ele ligou de novo, com a configuração nova.
+ * O Wings faz uma ação de energia por vez e descarta a que chega no meio de outra, mesmo
+ * respondendo 202. Por isso espera o servidor terminar de ligar ou desligar antes de pedir e,
+ * depois, confere que ele passou por outro estado ou está ligado há menos tempo que o pedido.
+ * Desligado, a configuração vale na próxima vez que ligar.
+ */
+async function restart(target: ApplyTarget, options: ApplyOptions): Promise<Applied> {
+  const { pollMs, restartTimeoutMs } = { ...applyDefaults, ...options };
+  const until = Date.now() + restartTimeoutMs;
+  const waitFor = async (done: (now: Awaited<ReturnType<typeof live>>) => boolean) => {
+    for (let now = await live(target); !done(now); now = await live(target)) {
+      if (Date.now() > until) throw new ApplyFailed("O servidor não terminou de reiniciar a tempo.");
+      await sleep(pollMs);
+    }
+  };
+  let state = "";
+  await waitFor((now) => {
+    state = now.state;
+    return state === "running" || state === "offline";
+  });
+  if (state === "offline") return "next_start";
+  const asked = Date.now();
+  await power(target, "restart");
+  let left = false;
+  await waitFor(({ state, uptime }) => {
+    if (state !== "running") left = true;
+    return state === "running" && (left || (uptime !== null && uptime <= Date.now() - asked));
+  });
+  return "restarted";
 }
 
 /**
@@ -135,15 +194,10 @@ export async function applyRevision(
   const undo: Undo = {};
   try {
     // Confere o arquivo mesmo sem mudança na revisão: uma falha antes pode ter deixado outro.
-    const wrote = await writeProperties(target, from, to, undo);
+    const wrote = await writeProperties(target, await knownKeys(db, target), to, undo);
     const needs = wrote && (changed === "nothing" || changed === "live") ? "restart" : changed;
     await call("/sync", { method: "POST" });
-    let applied: Applied = "live";
-    if (needs === "restart") {
-      const on = ON.has(await liveState(target));
-      if (on) await power(target, "restart");
-      applied = on ? "restarted" : "next_start";
-    }
+    const applied: Applied = needs === "restart" ? await restart(target, options) : "live";
     if (needs === "reinstall") {
       const on = (await liveState(target)) !== "offline";
       if (on) {
@@ -214,17 +268,15 @@ async function finish(db: Db, target: ApplyTarget, successful: boolean, log: Fas
       .set({ ...done, appliedRevision: pending })
       .where(byId);
   } else {
-    const [applied, wanted] = await Promise.all([
-      server.appliedRevision === null ? undefined : revision(db, server.id, server.appliedRevision),
-      revision(db, server.id, pending),
-    ]);
+    const applied =
+      server.appliedRevision === null ? undefined : await revision(db, server.id, server.appliedRevision);
     await db
       .update(servers)
       .set({ ...done, ...(applied ? columnsOf(applied.config) : {}) })
       .where(byId);
-    if (applied && wanted) {
+    if (applied) {
       try {
-        await writeProperties(target, wanted, applied);
+        await writeProperties(target, await knownKeys(db, target), applied);
       } catch (error) {
         log.warn({ err: error, server: server.id }, "server.properties não voltou para a revisão aplicada");
       }

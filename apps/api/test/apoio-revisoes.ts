@@ -14,6 +14,7 @@ import { SESSION_COOKIE } from "../src/auth/sessions.js";
 import { type Config, loadConfig } from "../src/config.js";
 import { createDb, runMigrations } from "../src/db/client.js";
 import { machines, type RevisionConfig, servers, users } from "../src/db/schema.js";
+import { applyDefaults } from "../src/revisions/apply.js";
 import { RevisionRepos } from "../src/revisions/git.js";
 import {
   addRevision,
@@ -80,7 +81,11 @@ export const wings = {
   failing: new Set<string>(),
   /** Como o Wings real: instalando, aceita o pedido de ligar mas não liga. */
   installing: false,
+  /** Quando o processo ligou; o GET devolve o tempo ligado, como o Wings real. */
+  startedAt: 0,
 };
+// Prazos curtos: um reinício que não termina falha em meio segundo, não em três minutos.
+Object.assign(applyDefaults, { pollMs: 5, stopTimeoutMs: 500, restartTimeoutMs: 500 });
 
 let token = "";
 const wingsServer = createServer((request, response) => {
@@ -121,11 +126,15 @@ const wingsServer = createServer((request, response) => {
       return response.writeHead(204).end();
     }
     if (wings.failing.has(path)) return response.writeHead(503).end();
-    if (path === "" && request.method === "GET") return json(200, { state: wings.state });
+    if (path === "" && request.method === "GET") {
+      const uptime = wings.state === "running" ? Date.now() - wings.startedAt : 0;
+      return json(200, { state: wings.state, utilization: { uptime } });
+    }
     if (path === "/reinstall") wings.installing = true;
     if (path === "/power" && !wings.installing) {
       const { action } = JSON.parse(body) as { action: string };
       wings.state = action !== "stop" ? "running" : wings.stuck ? "stopping" : "offline";
+      if (action !== "stop") wings.startedAt = Date.now();
     }
     json(204);
   });
@@ -175,6 +184,7 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
   wings.stuck = false;
   wings.failing = new Set();
   wings.installing = false;
+  wings.startedAt = 0;
   const setupToken = randomBytes(24).toString("hex");
   const config = loadConfig({
     DATABASE_URL: databaseUrl,
