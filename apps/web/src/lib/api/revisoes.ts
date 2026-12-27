@@ -42,6 +42,10 @@ export interface DraftInput {
   /** Texto define, null apaga, a que não vier fica como está. */
   secrets: Record<string, string | null>;
 }
+
+/** Igual à API: chave com password, passwd, secret ou token é senha. */
+export const ehSenha = (key: string) => /password|passwd|secret|token/i.test(key);
+
 export interface RevisionSummary {
   number: number;
   createdAt: string;
@@ -53,9 +57,6 @@ export interface Published {
   revision: RevisionSummary;
   applied: "next_start" | "live" | "restarted" | "reinstalling";
 }
-
-/** Igual à API: chave com password, passwd, secret ou token é senha. */
-export const ehSenha = (key: string) => /password|passwd|secret|token/i.test(key);
 
 export function revisoes(id: string) {
   const base = `/servers/${encodeURIComponent(id)}`;

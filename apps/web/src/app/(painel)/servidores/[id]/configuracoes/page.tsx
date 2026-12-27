@@ -48,6 +48,11 @@ function Formulario({
     lista.includes(atual) ? lista : [atual, ...lista];
   const mudar = (id: number, campo: Partial<Linha>) =>
     setLinhas((rows) => rows.map((row) => (row.id === id ? { ...row, ...campo } : row)));
+  // Se o nome deixa de ser (ou passa a ser) de senha, o campo troca de tipo: o valor sai antes de aparecer.
+  const renomear = (row: Linha, key: string) =>
+    mudar(row.id, { key, value: ehSenha(key) === ehSenha(row.key) ? row.value : "" });
+  const chaves = linhas.map((row) => row.key.trim()).filter(Boolean);
+  const repetida = chaves.find((key, i) => chaves.indexOf(key) !== i);
 
   return (
     <form
@@ -135,7 +140,8 @@ function Formulario({
                 value={row.key}
                 readOnly={row.guardada}
                 placeholder="nome-da-chave"
-                onChange={(e) => mudar(row.id, { key: e.target.value })}
+                aria-invalid={row.key.trim() === repetida || undefined}
+                onChange={(e) => renomear(row, e.target.value)}
               />
               <input
                 className="input mono"
@@ -168,14 +174,18 @@ function Formulario({
           Adicionar chave
         </button>
       </fieldset>
-      {error && (
+      {(repetida || error) && (
         <p className="notice notice-error" role="alert">
           <CircleAlert />
-          {error}
+          {repetida ? `A chave ${repetida} aparece duas vezes. Deixe só uma linha com ela.` : error}
         </p>
       )}
       <div className={css.actions}>
-        <button type="submit" className={dirty ? "btn btn-primary" : "btn"} disabled={!dirty || sending}>
+        <button
+          type="submit"
+          className={dirty ? "btn btn-primary" : "btn"}
+          disabled={!dirty || sending || !!repetida}
+        >
           {sending ? "Salvando…" : "Salvar rascunho"}
         </button>
         <span className="hint muted">{dirty ? "Salvar não muda o servidor." : "Nada novo para salvar."}</span>
