@@ -5,6 +5,7 @@ import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, type RevisionConfig, serverDrafts, serverRevisions, servers } from "../db/schema.js";
+import { rewritesProperties, withRewrite } from "../revisions/apply.js";
 import { type Comparison as Compared, compare, fingerprint, withPending } from "../revisions/compare.js";
 import { HistoryUnavailable, RevisionRepos } from "../revisions/git.js";
 import {
@@ -71,7 +72,7 @@ export const Comparison = Type.Object({
   reasons: Type.Array(Type.String()),
   downgrade: Type.Boolean(),
 });
-const Preview = Type.Intersect([
+export const Preview = Type.Intersect([
   Comparison,
   Type.Object({ baseRevision: Type.Integer(), version: Type.String() }),
 ]);
@@ -129,6 +130,36 @@ export async function effectOf(
   if (!applied) return direct;
   const pending = compare(applied.config, open(applied), to, toSecrets);
   return withPending(direct, pending, appliedNumber, current.number);
+}
+
+const REWRITE =
+  "O server.properties da máquina está diferente do que a revisão pede: o painel reescreve o arquivo e o servidor reinicia.";
+const UNREAD =
+  "Não deu para ler o server.properties da máquina agora: se ele estiver diferente do que a revisão pede, o servidor também reinicia.";
+
+/**
+ * A prévia inteira: o efeito conta também o server.properties da máquina, porque aplicar
+ * reescreve o arquivo que estiver diferente e reinicia o servidor. A `version` junta a de
+ * `base` com o efeito: se o disco mudar o efeito depois da prévia, publicar e voltar recusam.
+ */
+export async function previewOf(
+  db: Db,
+  target: RevisionTarget,
+  to: RevisionConfig,
+  toSecrets: Secrets,
+  base: string,
+) {
+  let effect = await effectOf(db, target.key, target, to, toSecrets);
+  // Reiniciar ou trocar o jar já está no efeito: o arquivo não muda o que a prévia promete.
+  // Sem mudança nenhuma não há o que aplicar (publicar e voltar recusam com `sem_mudancas`).
+  const promises = effect.needs === "nothing" || effect.needs === "live";
+  if (promises && effect.changes.length > 0) {
+    const rewrites = await rewritesProperties(db, target, to.properties, toSecrets);
+    const reason = rewrites ? REWRITE : rewrites === null ? UNREAD : null;
+    const needs = withRewrite(effect.needs, rewrites === true);
+    if (reason) effect = { ...effect, needs, reasons: [...effect.reasons, reason] };
+  }
+  return { ...effect, baseRevision: target.current.number, version: fingerprint(base, effect.needs) };
 }
 
 /** Versão da prévia de voltar: muda se outra revisão for criada ou aplicada, ou se o rascunho for salvo. */
@@ -253,12 +284,12 @@ export const revisionRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config 
     "/servers/:serverId/revisions/:number/diff",
     { schema: { params: RevisionParams, response: { 200: Preview, ...Errors } } },
     async (request, reply) =>
-      withRevisions(deps, reply, request.params.serverId, async ({ server, key, current }) => {
+      withRevisions(deps, reply, request.params.serverId, async (found) => {
+        const { server, key, current } = found;
         const target = await findRevision(server.id, request.params.number);
         if (!target) return apiError(reply, 404, "nao_encontrado", "Revisão não encontrada.");
-        const effect = await effectOf(db, key, { server, current }, target.config, secretsOf(key, target));
         const version = await restoreVersion(db, target.number, current, server.appliedRevision);
-        return { ...effect, baseRevision: current.number, version };
+        return previewOf(db, found, target.config, secretsOf(key, target), version);
       }),
   );
 };
