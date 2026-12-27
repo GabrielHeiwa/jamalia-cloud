@@ -73,15 +73,24 @@ export async function addRevision(
   const last = await latestRevision(db, serverId);
   const number = (last?.number ?? 0) + 1;
   // Banco com revisões e pasta do git vazia (volume novo): o git volta a partir do banco antes.
-  const head =
-    last && !repos.has(serverId) ? await rebuild(db, repos, key, serverId) : (last?.commit ?? null);
-  const commit = await repos.commit(serverId, head, {
-    number,
-    config: input.config,
-    secretKeys: Object.keys(input.secrets).sort(),
-    author: input.authorName,
-    message: input.message,
-  });
+  let head = last && !repos.has(serverId) ? await rebuild(db, repos, key, serverId) : (last?.commit ?? null);
+  const write = (after: string | null) =>
+    repos.commit(serverId, after, {
+      number,
+      config: input.config,
+      secretKeys: Object.keys(input.secrets).sort(),
+      author: input.authorName,
+      message: input.message,
+    });
+  let commit = await write(head);
+  // A pasta pode sumir entre a conferência e o commit: o git recomeça sem as revisões de antes.
+  // Aí a cadeia volta do banco e a revisão entra por cima; se nem assim seguir, nada fica gravado.
+  for (let tries = 0; head !== null && (await repos.parent(serverId, commit)) !== head; tries++) {
+    await repos.remove(serverId).catch(() => {});
+    if (tries) throw new HistoryUnavailable("o git das revisões perdeu a cadeia");
+    head = await rebuild(db, repos, key, serverId);
+    commit = await write(head);
+  }
   try {
     const [row] = await db
       .insert(serverRevisions)
