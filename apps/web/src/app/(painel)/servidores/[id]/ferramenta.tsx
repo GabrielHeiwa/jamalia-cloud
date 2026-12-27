@@ -10,7 +10,10 @@ import { useResource } from "@/lib/use-resource";
 import { Secoes } from "./secoes";
 import styles from "./servidor.module.css";
 
-export function Ferramenta({ children }: { children: (server: Server) => ReactNode }) {
+/** `atualizar` relê o estado do topo na hora, como depois de publicar com reinício. */
+type Conteudo = (server: Server, atualizar: () => Promise<void>) => ReactNode;
+
+export function Ferramenta({ children }: { children: Conteudo }) {
   const { id } = useParams<{ id: string }>();
   const { data, error, reload } = useResource(
     useCallback(() => api.getServer(id), [id]),
@@ -32,7 +35,7 @@ export function Ferramenta({ children }: { children: (server: Server) => ReactNo
       </div>
       <Secoes id={id} />
       {error && <ErroAoCarregar error={error} onRetry={reload} />}
-      {children(data)}
+      {children(data, reload)}
     </>
   );
 }

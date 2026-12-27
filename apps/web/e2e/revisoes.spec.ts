@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { arquivoGerenciado, revisoesFalsas } from "./revisoes";
-import { abrir, fotos } from "./servidor";
+import { abrir, fotos, id } from "./servidor";
 
 const botao = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -128,6 +128,33 @@ test("server.properties só para leitura no editor de arquivos", async ({ page }
   await page.getByRole("link", { name: "Abrir Configurações" }).click();
   await expect(page).toHaveURL(/\/configuracoes$/);
   await expect(page.getByText("Estes são os valores da revisão 1")).toBeVisible();
+});
+
+test("depois de publicar com reinício, o topo já mostra o servidor ligado", async ({ page }) => {
+  await page.clock.install();
+  await abrir(page);
+  await revisoesFalsas(page);
+  // O servidor estava ligando; quando a API responde "reiniciou", ele já está ligado.
+  const servidor = await page.evaluate((u) => fetch(u).then((r) => r.json()), `/api/v1/servers/${id}`);
+  let state = "starting";
+  await page.route(`**/api/v1/servers/${id}`, (route) => route.fulfill({ json: { ...servidor, state } }));
+  await page.route("**/draft/publish", (route) => {
+    state = "running";
+    return route.fallback();
+  });
+  await page.getByRole("link", { name: "Configurações" }).click();
+  const topo = page.locator("h1 + .status");
+  await expect(topo).toHaveText("Ligando");
+  await page.getByLabel("Valor de max-players").fill("12");
+  await botao(page, "Salvar rascunho").click();
+  await botao(page, "Publicar").click();
+  // Relógio parado: a releitura de 5 s não acontece, só a que vem depois de publicar.
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.getByRole("dialog").getByRole("button", { name: "Publicar" }).click();
+  await expect(
+    page.getByText("Publicado como revisão 2. O servidor reiniciou com as mudanças."),
+  ).toBeVisible();
+  await expect(topo).toHaveText("Ligado");
 });
 
 // Rodada 2 (#43): a tela aceita os valores que a API aceita.
