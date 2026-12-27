@@ -70,3 +70,22 @@ test("publicar o rascunho sem mostrar senhas", async ({ page }) => {
   await configuracoes(page);
   await publicar(page, true);
 });
+
+// Rodada 2 (#43): a tela aceita os valores que a API aceita.
+test("aceita os limites da API, como 125% de CPU e 1536 MiB de disco", async ({ page }) => {
+  await abrir(page);
+  await revisoesFalsas(page, { config: { cpuPercent: 125, diskMb: 1536 } });
+  await page.getByRole("link", { name: "Configurações" }).click();
+  const [cpu, disco] = [page.getByLabel(/Limite de CPU/), page.getByLabel(/Limite de disco/)];
+  await expect(cpu).toHaveValue("125");
+  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await botao(page, "Salvar rascunho").click();
+  await expect(page.getByText("Rascunho salvo.", { exact: true })).toBeVisible();
+  await cpu.fill("135");
+  await disco.fill("1537");
+  await botao(page, "Salvar rascunho").click();
+  await expect(page.getByText(/Há um rascunho salvo .* com 3 mudanças\./)).toBeVisible();
+  await expect(cpu).toHaveValue("135");
+  await expect(disco).toHaveValue("1537");
+  await fotos(page, "31-limites-da-api");
+});

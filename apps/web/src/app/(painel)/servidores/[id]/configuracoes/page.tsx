@@ -15,8 +15,9 @@ import css from "./configuracoes.module.css";
 const MEMORIAS = [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384];
 type Linha = { id: number; key: string; value: string; guardada: boolean };
 let proximo = 0;
-const numero = (valor: string, vezes = 1) => (valor.trim() === "" ? null : Math.round(Number(valor) * vezes));
-const texto = (valor: number | null, divisor = 1) => (valor === null ? "" : String(valor / divisor));
+// CPU e disco vão como a API guarda (inteiros, em % e MiB), sem arredondar nem limitar além dela.
+const numero = (valor: string) => (valor.trim() === "" ? null : Number(valor));
+const texto = (valor: number | null) => (valor === null ? "" : String(valor));
 
 /** O formulário começa da configuração do rascunho (ou da revisão atual, sem rascunho). */
 function Formulario({
@@ -32,7 +33,7 @@ function Formulario({
   const [version, setVersion] = useState(c.minecraftVersion);
   const [memory, setMemory] = useState(c.memoryMb);
   const [cpu, setCpu] = useState(texto(c.cpuPercent));
-  const [disk, setDisk] = useState(texto(c.diskMb, 1024));
+  const [disk, setDisk] = useState(texto(c.diskMb));
   const [linhas, setLinhas] = useState<Linha[]>(() => [
     ...Object.entries(c.properties).map(([key, value]) => ({ id: proximo++, key, value, guardada: false })),
     ...c.secretKeys.map((key) => ({ id: proximo++, key, value: "", guardada: true })),
@@ -97,14 +98,14 @@ function Formulario({
             className="input mono"
             type="number"
             min={0}
-            step={10}
+            step={1}
             value={cpu}
             onChange={(e) => setCpu(e.target.value)}
           />
           <span className="hint">100 = 1 núcleo, 0 = sem limite. Vazio usa o padrão.</span>
         </div>
         <div className="field">
-          <label htmlFor="disco">Limite de disco, em GB (opcional)</label>
+          <label htmlFor="disco">Limite de disco, em MiB (opcional)</label>
           <input
             id="disco"
             className="input mono"
@@ -114,7 +115,7 @@ function Formulario({
             value={disk}
             onChange={(e) => setDisk(e.target.value)}
           />
-          <span className="hint">0 = sem limite. Vazio usa o padrão.</span>
+          <span className="hint">1 GB = 1024 MiB, 0 = sem limite. Vazio usa o padrão.</span>
         </div>
       </div>
 
@@ -205,7 +206,7 @@ function montar(
     minecraftVersion,
     memoryMb,
     cpuPercent: numero(cpu),
-    diskMb: numero(disk, 1024),
+    diskMb: numero(disk),
     properties,
     secrets,
   };
@@ -261,8 +262,8 @@ function Configuracoes({ id }: { id: string }) {
         </div>
       ) : (
         <p className="muted">
-          Estes são os valores da revisão {draft.baseRevision}, que o servidor usa agora. Salvar guarda um
-          rascunho; o servidor só muda quando você publica.
+          Estes são os valores da revisão {draft.baseRevision}, a mais nova. Salvar guarda um rascunho; o
+          servidor só muda quando você publica.
         </p>
       )}
       {info && (

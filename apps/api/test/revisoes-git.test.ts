@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { RevisionConfig } from "../src/db/schema.js";
-import { type RevisionCommit, RevisionRepos } from "../src/revisions/git.js";
+import { HistoryUnavailable, type RevisionCommit, RevisionRepos } from "../src/revisions/git.js";
 import { encode, parseProperties, splitProperties } from "../src/revisions/properties.js";
 
 describe("server.properties", () => {
@@ -27,6 +27,16 @@ describe("server.properties", () => {
     for (const value of [" começa com espaço", "barra \\ no meio", "duas\nlinhas", "a=b:c"]) {
       expect(parseProperties(`chave=${encode(value)}`).chave).toBe(value);
     }
+  });
+
+  it("junta o valor que segue na linha seguinte e não come o começo do valor", () => {
+    expect(parseProperties("motd=uma\\\n   linha\n")).toEqual({ motd: "umalinha" });
+    expect(parseProperties("motd   hello\n")).toEqual({ motd: "hello" });
+    expect(parseProperties("# fim\\\nmotd = a\\\\\nx=1\n")).toEqual({ motd: "a\\", x: "1" });
+    expect(splitProperties("rcon.password=parte\\\n  final\nmotd=oi\n")).toEqual({
+      properties: { motd: "oi" },
+      secrets: { "rcon.password": "partefinal" },
+    });
   });
 
   it("separa senhas e deixa de fora as chaves que o painel controla", () => {
@@ -61,8 +71,13 @@ const revision = (number: number, memoryMb: number, motd = "Oi"): RevisionCommit
   message: `memória ${memoryMb}`,
 });
 
+const roots: string[] = [];
+afterEach(() => vi.restoreAllMocks());
+afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
+
 async function makeRepos() {
   const root = await mkdtemp(join(tmpdir(), "revisoes-git-"));
+  roots.push(root);
   const dir = join(root, SERVER);
   const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
   return { repos: new RevisionRepos(root), dir, git };
@@ -104,6 +119,22 @@ describe("git das revisões", () => {
     expect(existsSync(dir)).toBe(false);
     await repos.commit(SERVER, again, revision(3, 2048));
     expect(git("log", "--format=%s")).toBe("Revisão 3: memória 2048");
+  });
+
+  it("falha passageira no git não apaga o histórico nem grava a revisão", async () => {
+    const { repos, git } = await makeRepos();
+    const first = await repos.commit(SERVER, null, revision(1, 2048));
+    const proto = RevisionRepos.prototype as unknown as {
+      git: (dir: string, args: string[]) => Promise<string>;
+    };
+    vi.spyOn(proto, "git").mockRejectedValueOnce(new Error("ocupado"));
+    await expect(repos.commit(SERVER, first, revision(2, 4096))).rejects.toThrow(HistoryUnavailable);
+    vi.restoreAllMocks();
+    expect(git("log", "--format=%s")).toBe("Revisão 1: memória 2048");
+    const second = await repos.commit(SERVER, first, revision(2, 4096));
+    await repos.commit(SERVER, second, revision(3, 3072));
+    await repos.undo(SERVER, second);
+    expect(git("log", "--format=%s")).toBe("Revisão 2: memória 4096\nRevisão 1: memória 2048");
   });
 
   it("recusa um id que não é de servidor", async () => {

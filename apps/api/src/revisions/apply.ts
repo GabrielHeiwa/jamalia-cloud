@@ -5,7 +5,7 @@ import { type machines, type RevisionConfig, serverRevisions, servers } from "..
 import { type WingsCall, WingsRejected, WingsUnavailable, wingsFetch } from "../servers/wings.js";
 import { compare } from "./compare.js";
 import { mergeProperties, parseProperties } from "./properties.js";
-import { openSecrets, type RevisionRow, revisionContext } from "./store.js";
+import { openSecrets, type RevisionRow, revisionContext, serial } from "./store.js";
 
 type ServerRow = typeof servers.$inferSelect;
 type MachineRow = typeof machines.$inferSelect;
@@ -55,30 +55,54 @@ async function liveState(target: ApplyTarget): Promise<string> {
 const power = (target: ApplyTarget, action: "start" | "stop" | "restart") =>
   wings(target)("/power", { method: "POST", json: { action } });
 
-/**
- * Deixa no server.properties da máquina as chaves e senhas de `to`. Só reescreve as linhas
- * que mudam; comentários, as chaves que o painel controla e as que a revisão não conhece ficam.
- */
-async function writeProperties(target: ApplyTarget, from: RevisionRow, to: RevisionRow) {
-  const { server, key } = target;
-  const call = wings(target);
-  const fromSecrets = openSecrets(key, from.secretsEncrypted, revisionContext(server.id, from.number));
-  const toSecrets = openSecrets(key, to.secretsEncrypted, revisionContext(server.id, to.number));
-  const file = new URLSearchParams({ file: "/server.properties" });
-  let text = "";
+const FILE = new URLSearchParams({ file: "/server.properties" });
+const secretsOf = ({ server, key }: ApplyTarget, row: RevisionRow) =>
+  openSecrets(key, row.secretsEncrypted, revisionContext(server.id, row.number));
+
+/** O server.properties da máquina; vazio se não existe. */
+async function readProperties(target: ApplyTarget) {
   try {
-    text = await (await call(`/files/contents?${file}`)).text();
+    return await (await wings(target)(`/files/contents?${FILE}`)).text();
   } catch (error) {
-    if (!(error instanceof WingsRejected && error.status === 404)) throw error;
+    if (error instanceof WingsRejected && error.status === 404) return "";
+    throw error;
   }
+}
+
+/**
+ * Deixa no server.properties da máquina as chaves e senhas de `to`, comparando com o que está
+ * no disco. Só reescreve as linhas que mudam; comentários, as chaves que o painel controla e as
+ * que a revisão não conhece ficam. Guarda em `undo` o texto de antes, lê de novo e confere.
+ */
+async function writeProperties(target: ApplyTarget, from: RevisionRow, to: RevisionRow, undo: Undo = {}) {
+  const text = await readProperties(target);
   const current = parseProperties(text);
-  const wanted = { ...to.config.properties, ...toSecrets };
+  const wanted = { ...to.config.properties, ...secretsOf(target, to) };
   const set = Object.fromEntries(Object.entries(wanted).filter(([name, value]) => current[name] !== value));
-  const remove = [...Object.keys(from.config.properties), ...Object.keys(fromSecrets)].filter(
+  const remove = [...Object.keys(from.config.properties), ...Object.keys(secretsOf(target, from))].filter(
     (name) => !(name in wanted) && name in current,
   );
-  if (!Object.keys(set).length && !remove.length) return;
-  await call(`/files/write?${file}`, { method: "POST", body: mergeProperties(text, set, remove) });
+  if (!Object.keys(set).length && !remove.length) return false;
+  undo.text = text;
+  await wings(target)(`/files/write?${FILE}`, { method: "POST", body: mergeProperties(text, set, remove) });
+  const after = parseProperties(await readProperties(target));
+  const ok = Object.entries(wanted).every(([name, value]) => after[name] === value);
+  if (!ok || remove.some((name) => name in after)) {
+    throw new ApplyFailed(`O server.properties não ficou como a revisão ${to.number}.`);
+  }
+  return true;
+}
+
+type Undo = { text?: string };
+
+/** Põe de volta o server.properties de antes e confere; devolve se deu certo. */
+async function restoreProperties(target: ApplyTarget, text: string) {
+  try {
+    await wings(target)(`/files/write?${FILE}`, { method: "POST", body: text });
+    return (await readProperties(target)) === text;
+  } catch {
+    return false;
+  }
 }
 
 async function waitOffline(target: ApplyTarget, { pollMs = 1000, stopTimeoutMs = 90_000 }: ApplyOptions) {
@@ -103,18 +127,16 @@ export async function applyRevision(
   to: RevisionRow,
   options: ApplyOptions = {},
 ): Promise<Applied> {
-  const { server, key } = target;
+  const { server } = target;
   const call = wings(target);
-  const { changes, needs } = compare(
-    from.config,
-    openSecrets(key, from.secretsEncrypted, revisionContext(server.id, from.number)),
-    to.config,
-    openSecrets(key, to.secretsEncrypted, revisionContext(server.id, to.number)),
-  );
+  const { needs: changed } = compare(from.config, secretsOf(target, from), to.config, secretsOf(target, to));
   const byId = eq(servers.id, server.id);
   await db.update(servers).set(columnsOf(to.config)).where(byId);
+  const undo: Undo = {};
   try {
-    if (changes.some((change) => change.kind !== "setting")) await writeProperties(target, from, to);
+    // Confere o arquivo mesmo sem mudança na revisão: uma falha antes pode ter deixado outro.
+    const wrote = await writeProperties(target, from, to, undo);
+    const needs = wrote && (changed === "nothing" || changed === "live") ? "restart" : changed;
     await call("/sync", { method: "POST" });
     let applied: Applied = "live";
     if (needs === "restart") {
@@ -148,8 +170,10 @@ export async function applyRevision(
   } catch (error) {
     // O que o Wings não recebeu volta a ser a revisão aplicada; tentar de novo refaz tudo.
     await db.update(servers).set(columnsOf(from.config)).where(byId);
-    if (error instanceof WingsUnavailable || error instanceof WingsRejected) {
-      throw new ApplyFailed(error.message, { cause: error });
+    const back = undo.text === undefined || (await restoreProperties(target, undo.text));
+    const stale = back ? "" : ` O server.properties não voltou para a revisão ${from.number}.`;
+    if (error instanceof WingsUnavailable || error instanceof WingsRejected || error instanceof ApplyFailed) {
+      throw new ApplyFailed(`${error.message}${stale}`, { cause: error });
     }
     throw error;
   }
@@ -170,12 +194,15 @@ async function revision(db: Db, serverId: string, number: number) {
  * antigo ficou; as colunas e o server.properties voltam para a revisão aplicada.
  * Em ambos, liga de novo se o servidor estava ligado ao publicar (depois de responder ao Wings).
  */
-export async function finishReinstall(
-  db: Db,
-  target: ApplyTarget,
-  successful: boolean,
-  log: FastifyBaseLogger,
-) {
+export function finishReinstall(db: Db, target: ApplyTarget, successful: boolean, log: FastifyBaseLogger) {
+  // Na fila do servidor, com a linha lida de novo: não cruza com uma publicação.
+  return serial(target.server.id, async () => {
+    const [server] = await db.select().from(servers).where(eq(servers.id, target.server.id));
+    if (server) await finish(db, { ...target, server }, successful, log);
+  });
+}
+
+async function finish(db: Db, target: ApplyTarget, successful: boolean, log: FastifyBaseLogger) {
   const { server } = target;
   const pending = server.pendingRevision;
   if (pending === null) return;

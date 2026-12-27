@@ -1,16 +1,18 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RevisionConfig } from "../src/db/schema.js";
 import { ApplyFailed, type ApplyOptions, applyRevision } from "../src/revisions/apply.js";
-import { RevisionRepos } from "../src/revisions/git.js";
-import { mergeProperties } from "../src/revisions/properties.js";
+import { type RevisionRow, type Secrets, serial } from "../src/revisions/store.js";
 import {
-  addRevision,
-  latestRevision,
-  type RevisionRow,
-  type Secrets,
-  serial,
-} from "../src/revisions/store.js";
-import { db, type Harness, jarOf, prepare, start, stop, wings } from "./apoio-revisoes.js";
+  db,
+  firstAndNext,
+  type Harness,
+  jarOf,
+  nextRevision,
+  prepare,
+  start,
+  stop,
+  wings,
+} from "./apoio-revisoes.js";
 
 const PROPERTIES = [
   "# Minecraft server properties",
@@ -28,26 +30,12 @@ const VERSION_26 = { minecraftVersion: "26.1", paperBuild: 40, jarUrl: jar.url, 
 const BACK_TO_1 = { state: "offline", appliedRevision: 1, pendingRevision: null, minecraftVersion: "1.21.4" };
 let h: Harness;
 
+const SECRET = { "rcon.password": "segredo-antigo" };
 /** Revisão 1 a partir da máquina e uma revisão 2 com `change`; devolve as duas. */
-async function revisions(change: Partial<RevisionConfig>, secrets?: Secrets) {
-  await h.api("GET", "/revisions");
-  const key = h.config.secretKey ?? Buffer.alloc(0);
-  const first = await latestRevision(db, h.serverId);
-  if (!first) throw new Error("sem revisão 1");
-  const second = await serial(h.serverId, () =>
-    addRevision(db, new RevisionRepos(h.config.revisionsDir), key, h.serverId, {
-      config: { ...first.config, ...change },
-      secrets: secrets ?? { "rcon.password": "segredo-antigo" },
-      authorId: null,
-      authorName: "dono",
-      note: null,
-      restoredFrom: null,
-      message: "teste",
-    }),
-  );
-  wings.calls = [];
-  return { first, second };
-}
+const revisions = (change: Partial<RevisionConfig>, secrets: Secrets = SECRET) =>
+  firstAndNext(h, change, secrets);
+/** A revisão seguinte igual a `like` (o que Voltar cria). */
+const again = (like: RevisionRow) => nextRevision(h, like.config, SECRET);
 
 async function apply(from: RevisionRow, to: RevisionRow, options: ApplyOptions = { pollMs: 5 }) {
   const { server, machine } = await h.rows();
@@ -60,6 +48,7 @@ const powers = () => wings.calls.filter((call) => call.startsWith("POST /power")
 describe("aplicar uma revisão no servidor (E2-02)", () => {
   beforeAll(start);
   afterEach(async () => {
+    vi.restoreAllMocks();
     await h.app.close();
   });
   afterAll(stop);
@@ -187,11 +176,43 @@ describe("aplicar uma revisão no servidor (E2-02)", () => {
     expect((await h.rows()).server).toMatchObject(BACK_TO_1);
   });
 
-  it("mergeProperties troca só as linhas pedidas e mantém o resto", () => {
-    const text = "#comentario\r\na=1\r\nb=2\r\nb=3\r\nserver-port=1\r\n\r\n";
-    expect(mergeProperties(text, { b: "novo\\valor", c: " espaço" }, ["a"])).toBe(
-      "#comentario\nb=novo\\\\valor\nserver-port=1\nc=\\ espaço\n",
+  it("falha depois de gravar o arquivo: ele volta; se não voltar, a aplicação seguinte acerta", async () => {
+    h = await prepare(PROPERTIES);
+    const { first, second } = await revisions({ properties: { ...KEYS, motd: "novo" } });
+    wings.failing.add("/sync");
+    await expect(apply(first, second)).rejects.toBeInstanceOf(ApplyFailed);
+    expect(wings.disk.get("server.properties")).toBe(PROPERTIES);
+    // Agora a escrita que desfaz também falha: o servidor fica na 1 e o erro avisa do arquivo.
+    const real = globalThis.fetch;
+    let writes = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      String(input).includes("/files/write") && ++writes > 1
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : real(input, init),
     );
-    expect(mergeProperties("", {}, [])).toBe("");
+    await expect(apply(first, second)).rejects.toThrow("O server.properties não voltou para a revisão 1.");
+    vi.restoreAllMocks();
+    wings.failing.clear();
+    expect((await h.rows()).server.appliedRevision).toBe(1);
+    expect(wings.disk.get("server.properties")).toContain("motd=novo");
+    // Voltar para a 1 cria a revisão 3, igual à 1: o disco volta, e vale no próximo ligar.
+    expect(await apply(first, await again(first))).toBe("next_start");
+    expect((await h.rows()).server.appliedRevision).toBe(3);
+    expect(wings.disk.get("server.properties")).toBe(PROPERTIES);
+  });
+
+  it("o aviso de fim da troca do jar espera a vez na fila do servidor", async () => {
+    h = await prepare(PROPERTIES);
+    const { first, second } = await revisions(VERSION_26);
+    expect(await apply(first, second)).toBe("reinstalling");
+    let seen: number | null = null;
+    const busy = serial(h.serverId, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      seen = (await h.rows()).server.appliedRevision;
+    });
+    const done = h.remote("POST", `/servers/${h.serverId}/install`, { successful: true, reinstall: true });
+    await Promise.all([busy, done]);
+    expect(seen).toBe(1);
+    expect((await h.rows()).server).toMatchObject({ appliedRevision: 2, pendingRevision: null });
   });
 });
