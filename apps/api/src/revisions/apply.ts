@@ -3,7 +3,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Db } from "../db/client.js";
 import { type machines, type RevisionConfig, serverRevisions, servers } from "../db/schema.js";
 import { type WingsCall, WingsRejected, WingsUnavailable, wingsFetch } from "../servers/wings.js";
-import { compare } from "./compare.js";
+import { compare, type Needs } from "./compare.js";
 import { mergeProperties, parseProperties } from "./properties.js";
 import { openSecrets, type RevisionRow, revisionContext, serial } from "./store.js";
 
@@ -104,10 +104,8 @@ async function knownKeys(db: Db, target: ApplyTarget) {
  */
 async function writeProperties(target: ApplyTarget, known: string[], to: RevisionRow, undo: Undo = {}) {
   const text = await readProperties(target);
-  const current = parseProperties(text);
   const wanted = { ...to.config.properties, ...secretsOf(target, to) };
-  const set = Object.fromEntries(Object.entries(wanted).filter(([name, value]) => current[name] !== value));
-  const remove = known.filter((name) => !(name in wanted) && name in current);
+  const { set, remove } = plan(text, known, wanted);
   if (!Object.keys(set).length && !remove.length) return false;
   undo.text = text;
   await wings(target)(`/files/write?${FILE}`, { method: "POST", body: mergeProperties(text, set, remove) });
@@ -120,6 +118,37 @@ async function writeProperties(target: ApplyTarget, known: string[], to: Revisio
 }
 
 type Undo = { text?: string };
+
+/** O que muda no arquivo `text` para ele ficar com `wanted` e sem as chaves conhecidas a mais. */
+function plan(text: string, known: string[], wanted: Record<string, string>) {
+  const current = parseProperties(text);
+  const set = Object.fromEntries(Object.entries(wanted).filter(([name, value]) => current[name] !== value));
+  return { set, remove: known.filter((name) => !(name in wanted) && name in current) };
+}
+
+/** Reescrever o server.properties reinicia o servidor, mesmo que a revisão só mude CPU ou disco. */
+export const withRewrite = (needs: Needs, rewrites: boolean): Needs =>
+  rewrites && (needs === "nothing" || needs === "live") ? "restart" : needs;
+
+/**
+ * Aplicar estas chaves e senhas vai reescrever o server.properties da máquina? Lê o arquivo como
+ * aplicar lê, para a prévia prometer o mesmo efeito. null se a máquina não respondeu.
+ */
+export async function rewritesProperties(
+  db: Db,
+  target: ApplyTarget,
+  properties: Record<string, string>,
+  secrets: Record<string, string>,
+) {
+  try {
+    const text = await readProperties(target);
+    const { set, remove } = plan(text, await knownKeys(db, target), { ...properties, ...secrets });
+    return Object.keys(set).length > 0 || remove.length > 0;
+  } catch (error) {
+    if (error instanceof WingsUnavailable || error instanceof WingsRejected) return null;
+    throw error;
+  }
+}
 
 /** Põe de volta o server.properties de antes e confere; devolve se deu certo. */
 async function restoreProperties(target: ApplyTarget, text: string) {
@@ -195,7 +224,7 @@ export async function applyRevision(
   try {
     // Confere o arquivo mesmo sem mudança na revisão: uma falha antes pode ter deixado outro.
     const wrote = await writeProperties(target, await knownKeys(db, target), to, undo);
-    const needs = wrote && (changed === "nothing" || changed === "live") ? "restart" : changed;
+    const needs = withRewrite(changed, wrote);
     await call("/sync", { method: "POST" });
     const applied: Applied = needs === "restart" ? await restart(target, options) : "live";
     if (needs === "reinstall") {

@@ -674,6 +674,17 @@ paths:
         para uma versão mais antiga do Minecraft pode estragar o mundo: a API pede
         `confirmDowngrade: true`.
 
+        Antes de criar a revisão, a API refaz a prévia, lendo de novo o `server.properties` da
+        máquina. Se o efeito mudou desde a prévia que o dono viu (por exemplo, a prévia disse
+        `live` e agora o arquivo no disco tem uma diferença que exige reiniciar), não cria nem
+        aplica nada: responde 409 `previa_desatualizada` com a prévia nova em `preview`. A tela
+        mostra essa prévia e pede para confirmar de novo, mandando a `version` nova.
+
+        A memória é conferida e reservada de uma vez, com a máquina travada no banco: duas
+        publicações ao mesmo tempo na mesma máquina não ficam com a mesma memória livre, e a
+        segunda recebe `memoria_insuficiente`. Se aplicar falhar, a reserva volta para a da
+        revisão aplicada.
+
         Se a máquina parar de responder depois de criar a revisão, a resposta é 502
         `revisao_nao_aplicada`: a revisão existe, `appliedRevision` fica na anterior, o
         `server.properties` volta ao da revisão aplicada (ou, se nem isso der, a API confere o
@@ -694,7 +705,7 @@ paths:
         "400": { description: "`dados_invalidos` (por exemplo, nota com caractere de controle)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "`sem_rascunho`, `sem_mudancas`, `revisao_desatualizada`, `previa_desatualizada`, `versao_mais_antiga` (falta `confirmDowngrade`), `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`sem_rascunho`, `sem_mudancas`, `revisao_desatualizada`, `previa_desatualizada` (com a prévia nova em `preview`), `versao_mais_antiga` (falta `confirmDowngrade`), `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/StalePreview" } } } }
         "502": { description: "`maquina_indisponivel` (nada foi criado) ou `revisao_nao_aplicada` (criada, falta aplicar)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { $ref: "#/components/responses/HistoryUnavailable" }
   /servers/{serverId}/revisions:
@@ -725,12 +736,16 @@ paths:
     post:
       tags: [Revisões]
       summary: Aplica de novo a revisão atual quando ela não chegou ao servidor
+      description: |
+        Confere de novo a memória livre da máquina, como o publicar, com a mesma trava: se
+        outro servidor ocupou a memória depois da falha, recusa com `memoria_insuficiente` e a
+        revisão continua pendente.
       x-status: implementado
       responses:
         "200": { description: Aplicada, content: { application/json: { schema: { $ref: "#/components/schemas/Published" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "`ja_aplicada` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`ja_aplicada`, `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { description: "`maquina_indisponivel` ou `revisao_nao_aplicada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { $ref: "#/components/responses/HistoryUnavailable" }
   /servers/{serverId}/revisions/{number}:
@@ -760,7 +775,8 @@ paths:
         ainda não chegou ao servidor (quando `appliedRevision` ficou para trás), com a mesma
         conta que o `restore` usa para aplicar. Mande `baseRevision` e `version` de volta no
         `restore`. A `version` muda quando outra revisão é criada, quando outra chega ao
-        servidor e a cada gravação do rascunho.
+        servidor, a cada gravação do rascunho e quando o efeito lido do `server.properties` da
+        máquina muda.
       x-status: implementado
       responses:
         "200": { description: Diferenças, content: { application/json: { schema: { $ref: "#/components/schemas/Preview" } } } }
@@ -782,7 +798,9 @@ paths:
         `baseRevision` e `version` vêm da prévia (`GET .../diff`). Se outra revisão entrou
         antes, a API recusa com `revisao_desatualizada`; se outra revisão chegou ao servidor
         ou o rascunho foi gravado de novo depois da prévia, recusa com `previa_desatualizada`
-        e a tela mostra a prévia de novo. Se aplicar falhar no meio, vale o mesmo do publicar:
+        e a tela mostra a prévia de novo. Se o efeito mudou desde a prévia, como no publicar,
+        responde 409 `previa_desatualizada` com a prévia nova em `preview` e não cria nada.
+        Se aplicar falhar no meio, vale o mesmo do publicar:
         a revisão só fica marcada como aplicada depois de a API conferir o `server.properties`
         (inclusive que não sobrou chave de uma tentativa que falhou), e `restarted` só vem
         depois de o servidor reiniciar de verdade.
@@ -798,7 +816,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "`sem_mudancas` (já é igual à atual), `revisao_desatualizada`, `previa_desatualizada`, `versao_mais_antiga`, `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`sem_mudancas` (já é igual à atual), `revisao_desatualizada`, `previa_desatualizada` (com a prévia nova em `preview`), `versao_mais_antiga`, `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/StalePreview" } } } }
         "502": { description: "`maquina_indisponivel` ou `revisao_nao_aplicada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { $ref: "#/components/responses/HistoryUnavailable" }
 components:
@@ -982,6 +1000,12 @@ components:
         sem reiniciar), `restart` (reinicia se estiver ligado) ou `reinstall` (troca o jar
         da versão; o mundo fica). Conta a partir da revisão aplicada no servidor: se uma
         publicação anterior falhou e deixou algo pendente, o efeito inclui o pendente.
+
+        Conta também o `server.properties` da máquina: se o arquivo no disco estiver diferente
+        do que a revisão pede (editado à mão ou deixado por uma tentativa que falhou), aplicar
+        reescreve o arquivo e o servidor reinicia. Aí `needs` passa de `nothing` ou `live` para
+        `restart`, e `reasons` explica. Se a máquina não responder a essa leitura, `needs` fica
+        pela comparação e `reasons` avisa que o efeito pode ser maior.
     Change:
       type: object
       required: [kind, key, change]
@@ -1015,6 +1039,12 @@ components:
           properties:
             baseRevision: { type: integer, description: Revisão atual; mande de volta ao confirmar }
             version: { type: string, description: "Identifica esta prévia; mande de volta ao confirmar" }
+    StalePreview:
+      allOf:
+        - $ref: "#/components/schemas/Error"
+        - type: object
+          properties:
+            preview: { $ref: "#/components/schemas/Preview", description: "Só em `previa_desatualizada`: a prévia de agora, para mostrar e confirmar de novo" }
     Draft:
       allOf:
         - $ref: "#/components/schemas/Comparison"
