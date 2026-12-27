@@ -604,6 +604,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { $ref: "#/components/responses/MachineUnavailable" }
+        "503": { $ref: "#/components/responses/HistoryUnavailable" }
     put:
       tags: [Revisões]
       summary: Salva o rascunho; não muda o servidor (E2-01)
@@ -618,7 +619,8 @@ paths:
         `server.properties` é lido como o Java lê: um valor com barra no fim da linha
         continua na linha seguinte, e a senha inteira fica protegida.
 
-        Cada gravação muda a `version` do rascunho.
+        Cada gravação muda a `version` do rascunho, mesmo duas no mesmo instante; descartar e
+        salvar de novo também gera uma `version` nova.
 
         Chaves que o painel controla e não entram aqui: `server-ip`, `server-port` e
         `query.port` (vêm da porta do servidor) e `white-list` (tela Jogadores permitidos).
@@ -636,6 +638,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { description: "`maquina_indisponivel` ou `paper_indisponivel`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { $ref: "#/components/responses/HistoryUnavailable" }
     delete:
       tags: [Revisões]
       summary: Descarta o rascunho
@@ -656,6 +659,13 @@ paths:
           (`restarted`); desligado, vale no próximo ligar (`next_start`);
         - versão do Minecraft: desliga (salvando o mundo), troca o jar e liga de novo se
           estava ligado (`reinstalling`). O mundo, os plugins e os outros arquivos ficam.
+          Se a troca do jar falhar, o servidor volta para a revisão aplicada, com o jar antigo.
+
+        `restarted` só vem depois que o servidor ligou de novo com a configuração nova. Se ele
+        estiver ligando ou desligando, a API espera terminar antes de pedir o reinício (o
+        Wings descarta um pedido feito no meio de outro) e depois confere que ele reiniciou
+        mesmo. Por isso a resposta pode levar até uns 3 minutos. Se o servidor não reiniciar a
+        tempo, a resposta é 502 `revisao_nao_aplicada`, como abaixo.
 
         Publica só o que o dono viu: `baseRevision` e `version` vêm do rascunho mostrado na
         prévia. Se outra revisão entrou antes, a API recusa com `revisao_desatualizada`; se o
@@ -671,7 +681,10 @@ paths:
         `POST /servers/{serverId}/revisions/apply` tenta de novo.
 
         Se o histórico (git) falhar, nada é criado: nem a revisão no banco nem o commit (503
-        `historico_indisponivel`; tente de novo).
+        `historico_indisponivel`; tente de novo). Se a pasta do histórico sumiu (um volume
+        novo, por exemplo), a API refaz o git a partir das revisões do banco antes de gravar a
+        nova; se não conseguir, ou se o git tiver outro histórico que não bate com o banco,
+        recusa com o mesmo 503 e não cria nada.
       x-status: planejado
       requestBody:
         required: true
@@ -706,6 +719,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { $ref: "#/components/responses/MachineUnavailable" }
+        "503": { $ref: "#/components/responses/HistoryUnavailable" }
   /servers/{serverId}/revisions/apply:
     parameters: [{ $ref: "#/components/parameters/ServerId" }]
     post:
@@ -717,7 +731,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "`ja_aplicada` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "502": { description: "`revisao_nao_aplicada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "`maquina_indisponivel` ou `revisao_nao_aplicada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { $ref: "#/components/responses/HistoryUnavailable" }
   /servers/{serverId}/revisions/{number}:
     parameters:
       - { $ref: "#/components/parameters/ServerId" }
@@ -730,6 +745,9 @@ paths:
         "200": { description: Revisão, content: { application/json: { schema: { $ref: "#/components/schemas/Revision" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
+        "503": { $ref: "#/components/responses/HistoryUnavailable" }
   /servers/{serverId}/revisions/{number}/diff:
     parameters:
       - { $ref: "#/components/parameters/ServerId" }
@@ -739,13 +757,18 @@ paths:
       summary: O que muda ao voltar para esta revisão (da atual para ela)
       description: |
         A prévia do voltar. `changes` compara com a revisão atual; `needs` também conta o que
-        ainda não chegou ao servidor (quando `appliedRevision` ficou para trás). Mande a
-        `version` de volta no `restore`.
+        ainda não chegou ao servidor (quando `appliedRevision` ficou para trás), com a mesma
+        conta que o `restore` usa para aplicar. Mande `baseRevision` e `version` de volta no
+        `restore`. A `version` muda quando outra revisão é criada, quando outra chega ao
+        servidor e a cada gravação do rascunho.
       x-status: planejado
       responses:
         "200": { description: Diferenças, content: { application/json: { schema: { $ref: "#/components/schemas/Preview" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
+        "503": { $ref: "#/components/responses/HistoryUnavailable" }
   /servers/{serverId}/revisions/{number}/restore:
     parameters:
       - { $ref: "#/components/parameters/ServerId" }
@@ -756,9 +779,13 @@ paths:
       description: |
         Cria uma revisão nova igual à escolhida (com as senhas dela) e aplica como no
         publicar. O histórico não perde nada. O mundo não muda. O rascunho, se houver, fica.
-        `baseRevision` e `version` vêm da prévia (`GET .../diff`); se ela mudou, a API recusa
-        com `previa_desatualizada`. Se aplicar falhar no meio, vale o mesmo do publicar: a
-        revisão só fica marcada como aplicada depois de a API conferir o `server.properties`.
+        `baseRevision` e `version` vêm da prévia (`GET .../diff`). Se outra revisão entrou
+        antes, a API recusa com `revisao_desatualizada`; se outra revisão chegou ao servidor
+        ou o rascunho foi gravado de novo depois da prévia, recusa com `previa_desatualizada`
+        e a tela mostra a prévia de novo. Se aplicar falhar no meio, vale o mesmo do publicar:
+        a revisão só fica marcada como aplicada depois de a API conferir o `server.properties`
+        (inclusive que não sobrou chave de uma tentativa que falhou), e `restarted` só vem
+        depois de o servidor reiniciar de verdade.
 
         Ainda não existe: o backup do mundo antes de voltar (E2-04) e a pergunta se o dono
         também quer restaurar um backup (E2-05). Os dois chegam com a parte de backups.
@@ -768,6 +795,7 @@ paths:
         content: { application/json: { schema: { type: object, required: [baseRevision, version], properties: { baseRevision: { type: integer }, version: { type: string, description: "A `version` da prévia que o dono viu" }, confirmDowngrade: { type: boolean } } } } }
       responses:
         "201": { description: Revisão criada e aplicada, content: { application/json: { schema: { $ref: "#/components/schemas/Published" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "`sem_mudancas` (já é igual à atual), `revisao_desatualizada`, `previa_desatualizada`, `versao_mais_antiga`, `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
@@ -792,7 +820,7 @@ components:
     NotFound: { description: "`nao_encontrado`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     TooManyRequests: { description: "`muitas_tentativas`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     MachineUnavailable: { description: "`maquina_indisponivel`: o Wings da máquina não respondeu", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-    HistoryUnavailable: { description: "`historico_indisponivel`: o git das revisões falhou; nada foi criado, tente de novo", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    HistoryUnavailable: { description: "`historico_indisponivel`: o git das revisões falhou ou não bate com o banco; nada foi criado, tente de novo", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     DatabaseUnavailable: { description: "`banco_indisponivel`, com `retry-after: 5`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     MachineSetupUnavailable: { description: "Banco fora do ar (banco_indisponivel) ou `chave_nao_configurada`: falta a `JAMALIA_SECRET_KEY` no `.env`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   schemas:
@@ -983,8 +1011,9 @@ components:
       allOf:
         - $ref: "#/components/schemas/Comparison"
         - type: object
-          required: [version]
+          required: [baseRevision, version]
           properties:
+            baseRevision: { type: integer, description: Revisão atual; mande de volta ao confirmar }
             version: { type: string, description: "Identifica esta prévia; mande de volta ao confirmar" }
     Draft:
       allOf:
@@ -1035,6 +1064,7 @@ components:
           type: string
           enum: [next_start, live, restarted, reinstalling]
           description: |
-            `next_start`: desligado, vale ao ligar. `live`: já vale. `restarted`: reiniciou.
+            `next_start`: desligado, vale ao ligar. `live`: já vale. `restarted`: reiniciou e
+            ligou de novo com a configuração nova (a API confere antes de responder).
             `reinstalling`: trocando o jar; o estado vai para `installing` e volta sozinho
             (liga de novo se estava ligado).
