@@ -96,6 +96,16 @@ export class RevisionRepos {
     return this.git(dir, ["rev-parse", "HEAD"]);
   }
 
+  /** O commit anterior a `commit`, ou null se ele é o primeiro: confere se a cadeia seguiu. */
+  async parent(serverId: string, commit: string): Promise<string | null> {
+    try {
+      const line = await this.git(this.dir(serverId), ["rev-list", "--parents", "-n", "1", commit]);
+      return line.split(" ")[1] ?? null;
+    } catch (error) {
+      throw new HistoryUnavailable("o git das revisões falhou", { cause: error });
+    }
+  }
+
   /** O servidor tem repositório? Um volume novo chega sem nenhum. */
   has(serverId: string) {
     return existsSync(join(this.dir(serverId), ".git"));
