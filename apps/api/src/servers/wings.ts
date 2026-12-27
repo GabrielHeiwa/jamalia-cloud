@@ -87,8 +87,9 @@ export function wingsServerConfig(server: ServerRow, config: Config) {
         memory_limit: server.memoryMb,
         swap: 0,
         io_weight: 500,
-        cpu_limit: config.gameCpuPercent,
-        disk_space: config.gameDiskMb,
+        // A revisão pode ter limites próprios; sem eles, vale o padrão da instalação.
+        cpu_limit: server.cpuPercent ?? config.gameCpuPercent,
+        disk_space: server.diskMb ?? config.gameDiskMb,
         threads: "",
         oom_killer: true,
       },

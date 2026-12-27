@@ -71,6 +71,29 @@ export const encode = (value: string) =>
   value.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/^ /, "\\ ");
 
 /**
+ * Grava `set` no texto do arquivo e tira as chaves de `remove`. Comentários e chaves que a
+ * revisão não conhece (como as que o painel controla) ficam onde estão; chave nova vai no fim.
+ */
+export function mergeProperties(text: string, set: Record<string, string>, remove: Iterable<string>) {
+  // Chave repetida: o Java fica com a última linha; aqui fica uma só, com o valor novo.
+  const removed = new Set(remove);
+  const pending = new Map(Object.entries(set));
+  const lines: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const key = entry(line)?.[0];
+    if (key === undefined) lines.push(line);
+    else if (pending.has(key)) {
+      lines.push(`${key}=${encode(pending.get(key) ?? "")}`);
+      pending.delete(key);
+      removed.add(key);
+    } else if (!removed.has(key)) lines.push(line);
+  }
+  while (lines.length && lines[lines.length - 1] === "") lines.pop();
+  for (const [key, value] of pending) lines.push(`${key}=${encode(value)}`);
+  return lines.length ? `${lines.join("\n")}\n` : "";
+}
+
+/**
  * O server.properties para a tela e o download, com o valor das senhas trocado por `********`.
  * Lê as entradas como o Java (`blocks`): a senha some com todas as linhas dela, e o resto do
  * arquivo fica como está, com as mesmas quebras de linha.
