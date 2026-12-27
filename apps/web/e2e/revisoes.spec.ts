@@ -129,3 +129,102 @@ test("server.properties só para leitura no editor de arquivos", async ({ page }
   await expect(page).toHaveURL(/\/configuracoes$/);
   await expect(page.getByText("Estes são os valores da revisão 1")).toBeVisible();
 });
+
+// Rodada 2 (#43): a tela aceita os valores que a API aceita.
+test("aceita os limites da API, como 125% de CPU e 1536 MiB de disco", async ({ page }) => {
+  await abrir(page);
+  await revisoesFalsas(page, { config: { cpuPercent: 125, diskMb: 1536 } });
+  await page.getByRole("link", { name: "Configurações" }).click();
+  const [cpu, disco] = [page.getByLabel(/Limite de CPU/), page.getByLabel(/Limite de disco/)];
+  await expect(cpu).toHaveValue("125");
+  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await botao(page, "Salvar rascunho").click();
+  await expect(page.getByText("Rascunho salvo.", { exact: true })).toBeVisible();
+  await cpu.fill("135");
+  await disco.fill("1537");
+  await botao(page, "Salvar rascunho").click();
+  await expect(page.getByText(/Há um rascunho salvo .* com 3 mudanças\./)).toBeVisible();
+  await expect(cpu).toHaveValue("135");
+  await expect(disco).toHaveValue("1537");
+  await fotos(page, "31-limites-da-api");
+});
+
+// Rodada 2 (editor, antes no #44): senha não aparece ao renomear e chave repetida não salva.
+test("renomear uma senha nova não mostra o que foi digitado", async ({ page }) => {
+  await configuracoes(page);
+  await botao(page, "Adicionar chave").click();
+  const chave = page.getByLabel("Chave", { exact: true }).last();
+  await chave.fill("plugin.password");
+  const senha = page.getByLabel("Valor de plugin.password");
+  await expect(senha).toHaveAttribute("type", "password");
+  await senha.fill("segredo-do-plugin");
+  await chave.fill("plugin");
+  const valor = page.getByLabel("Valor de plugin", { exact: true });
+  await expect(valor).toHaveAttribute("type", "text");
+  await expect(valor).toHaveValue("");
+  await fotos(page, "33-renomear-senha");
+});
+
+test("chave repetida avisa e não salva", async ({ page }) => {
+  await configuracoes(page);
+  const salvar = botao(page, "Salvar rascunho");
+  await botao(page, "Adicionar chave").click();
+  await page.getByLabel("Chave", { exact: true }).last().fill("rcon.password");
+  await expect(
+    page.getByText("A chave rcon.password aparece duas vezes. Deixe só uma linha com ela."),
+  ).toBeVisible();
+  await page.getByLabel("Chave", { exact: true }).last().fill("motd");
+  await page.getByLabel("Valor de motd").last().fill("Outro nome");
+  await expect(page.getByText("A chave motd aparece duas vezes.")).toBeVisible();
+  await expect(page.getByLabel("Chave", { exact: true }).last()).toHaveAttribute("aria-invalid", "true");
+  await expect(salvar).toBeDisabled();
+  await fotos(page, "34-chave-repetida");
+  await page.getByRole("button", { name: "Remover motd" }).first().click();
+  await expect(page.getByText("aparece duas vezes")).toHaveCount(0);
+  await salvar.click();
+  await expect(page.getByText(/Há um rascunho salvo .* com 1 mudança\./)).toBeVisible();
+  await expect(page.getByLabel("Valor de motd")).toHaveValue("Outro nome");
+});
+
+// Rodada 2 (#44): Publicar manda a versão da prévia que mostrou; se ela mudou, mostra a nova.
+test("rascunho que muda com a janela aberta pede nova confirmação", async ({ page }) => {
+  await abrir(page);
+  const falso = await revisoesFalsas(page);
+  await page.getByRole("link", { name: "Configurações" }).click();
+  await page.getByLabel("Memória").selectOption({ label: "6 GB" });
+  await botao(page, "Salvar rascunho").click();
+  await expect(page.getByText(/Há um rascunho salvo .* com 1 mudança\./)).toBeVisible();
+  await botao(page, "Publicar").click();
+  const dialogo = page.getByRole("dialog");
+  await expect(dialogo.getByRole("row", { name: /Memória\s*4 GB\s*6 GB/ })).toBeVisible();
+  await expect(dialogo.getByRole("row", { name: /Limite de CPU/ })).toHaveCount(0);
+
+  falso.editarPorFora({ memoryMb: 6144, cpuPercent: 170 });
+  await dialogo.getByRole("button", { name: "Publicar" }).click();
+  await expect(
+    dialogo.getByText("O rascunho mudou depois que você abriu esta janela. Confira a prévia nova"),
+  ).toBeVisible();
+  await expect(dialogo.getByRole("row", { name: /Limite de CPU\s*Padrão\s*170%/ })).toBeVisible();
+  await expect(page.getByText("Publicado como revisão")).toHaveCount(0);
+  await fotos(page, "35-previa-nova");
+
+  await dialogo.getByRole("button", { name: "Publicar" }).click();
+  await expect(
+    page.getByText("Publicado como revisão 2. O servidor reiniciou com as mudanças."),
+  ).toBeVisible();
+  await expect(page.getByLabel(/Limite de CPU/)).toHaveValue("170");
+});
+
+test("a prévia explica o efeito, inclusive o que ficou pendente", async ({ page }) => {
+  const pendente =
+    "O servidor ainda está na revisão 1: a revisão 2 não chegou a ele, e o que ficou pendente entra junto.";
+  await abrir(page);
+  await revisoesFalsas(page, { motivos: [pendente] });
+  await page.getByRole("link", { name: "Configurações" }).click();
+  await page.getByLabel("Valor de max-players").fill("12");
+  await botao(page, "Salvar rascunho").click();
+  await expect(page.getByText(/Há um rascunho salvo .* com 1 mudança\./)).toBeVisible();
+  await botao(page, "Publicar").click();
+  await expect(page.getByRole("dialog").getByText(pendente)).toBeVisible();
+  await fotos(page, "36-motivos");
+});

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { RevisionConfig } from "../db/schema.js";
 
 /** O que publicar faz no servidor, do mais leve para o mais pesado. */
@@ -15,7 +16,30 @@ export interface Change {
 export interface Comparison {
   changes: Change[];
   needs: Needs;
+  /** Por que o efeito é esse, em frases para o dono. */
+  reasons: string[];
   downgrade: boolean;
+}
+
+const REINSTALL = "o servidor desliga, troca o programa e liga de novo. O mundo fica.";
+
+/** Identifica uma prévia: muda quando algo de que ela depende muda. */
+export const fingerprint = (...parts: unknown[]) =>
+  createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+
+/**
+ * O efeito conta a partir da revisão aplicada no servidor: se a última publicação não chegou
+ * a ele, o que ficou pendente entra junto. `direct` vem da revisão atual e `pending` da aplicada.
+ */
+export function withPending(direct: Comparison, pending: Comparison, applied: number, current: number) {
+  const needs = WEIGHT[pending.needs] > WEIGHT[direct.needs] ? pending.needs : direct.needs;
+  const reasons = [...new Set([...direct.reasons, ...pending.reasons])];
+  if (pending.changes.length || pending.needs !== "nothing") {
+    reasons.push(
+      `O servidor ainda está na revisão ${applied}: a revisão ${current} não chegou a ele, e o que ficou pendente entra junto.`,
+    );
+  }
+  return { ...direct, needs, reasons, downgrade: direct.downgrade || pending.downgrade };
 }
 
 /** Ordena versões como 1.20.6, 1.21.4 e 26.1 pelos números. */
@@ -68,8 +92,18 @@ export function compare(
     changes.push({ kind: "setting", key, change: "changed", from: from[key], to: to[key] });
     need(level);
   }
-  // O jar e a imagem do Java acompanham a versão; mudam sozinhos só se o painel trocar o build.
-  if (from.jarSha256 !== to.jarSha256 || from.image !== to.image) need("reinstall");
+  const reasons: string[] = [];
+  if (from.minecraftVersion !== to.minecraftVersion) {
+    reasons.push(
+      `A versão do Minecraft muda de ${from.minecraftVersion} para ${to.minecraftVersion}: ${REINSTALL}`,
+    );
+  } else if (from.paperBuild !== to.paperBuild) {
+    reasons.push(`O build do Paper muda de ${from.paperBuild} para ${to.paperBuild}: ${REINSTALL}`);
+  } else if (from.jarSha256 !== to.jarSha256 || from.image !== to.image) {
+    // O jar e a imagem do Java acompanham a versão; mudam sozinhos só se o painel trocar o build.
+    need("reinstall");
+    reasons.push(`O programa do servidor ou o Java dele mudam, mesmo sem mudar a versão: ${REINSTALL}`);
+  }
   if (JSON.stringify(from.plugins) !== JSON.stringify(to.plugins)) {
     changes.push({ kind: "setting", key: "plugins", change: "changed" });
     need("restart");
@@ -88,5 +122,6 @@ export function compare(
     changes.push({ kind: "secret", key, change });
     need("restart");
   }
-  return { changes, needs, downgrade: compareVersions(to.minecraftVersion, from.minecraftVersion) < 0 };
+  const downgrade = compareVersions(to.minecraftVersion, from.minecraftVersion) < 0;
+  return { changes, needs, reasons, downgrade };
 }

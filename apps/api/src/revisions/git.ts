@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -6,6 +7,9 @@ import type { RevisionConfig } from "../db/schema.js";
 import { encode } from "./properties.js";
 
 const run = promisify(execFile);
+
+/** O git das revisões falhou: nada foi gravado e dá para tentar de novo. */
+export class HistoryUnavailable extends Error {}
 
 /** Uma revisão como ela vai para o git: sem senhas, só os nomes delas. */
 export interface RevisionCommit {
@@ -19,7 +23,8 @@ export interface RevisionCommit {
 /**
  * Um repositório git por servidor, com um commit por revisão (E2-03). O banco é quem manda:
  * antes de gravar, o repositório volta para o último commit que o banco conhece, e um commit
- * que ficou para trás (a API caiu entre o git e o banco) é descartado.
+ * que ficou para trás (a API caiu entre o git e o banco) é descartado. Uma falha do git vira
+ * `HistoryUnavailable` e não apaga nada.
  */
 export class RevisionRepos {
   private readonly root: string;
@@ -51,19 +56,28 @@ export class RevisionRepos {
   /** Grava a revisão e devolve o commit. `head` é o commit da revisão anterior no banco. */
   async commit(serverId: string, head: string | null, revision: RevisionCommit): Promise<string> {
     const dir = this.dir(serverId);
-    let fresh = head === null;
-    if (head) {
-      try {
-        await this.git(dir, ["reset", "-q", "--hard", head]);
-      } catch {
-        // Repositório perdido (por exemplo, volume novo): recomeça a partir desta revisão.
-        fresh = true;
-      }
+    try {
+      return await this.write(dir, head, revision);
+    } catch (error) {
+      throw new HistoryUnavailable("o git das revisões falhou", { cause: error });
     }
-    if (fresh) {
+  }
+
+  /** Desfaz o commit de uma revisão que o banco não gravou: volta para `head`. */
+  async undo(serverId: string, head: string | null) {
+    if (head === null) return this.remove(serverId);
+    await this.git(this.dir(serverId), ["reset", "-q", "--hard", head]);
+  }
+
+  private async write(dir: string, head: string | null, revision: RevisionCommit) {
+    // Sem repositório (por exemplo, volume novo), recomeça a partir desta revisão. Com ele, uma
+    // falha do git para aqui: recomeçar por causa de uma falha passageira apagaria o histórico.
+    if (head === null || !existsSync(join(dir, ".git"))) {
       await rm(dir, { recursive: true, force: true });
       await mkdir(dir, { recursive: true });
       await this.git(dir, ["init", "-q", "-b", "main"]);
+    } else {
+      await this.git(dir, ["reset", "-q", "--hard", head]);
     }
     const { properties, plugins, ...settings } = revision.config;
     const servidor = { ...settings, plugins, senhas: revision.secretKeys };

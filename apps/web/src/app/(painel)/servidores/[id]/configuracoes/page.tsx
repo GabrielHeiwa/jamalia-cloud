@@ -13,11 +13,13 @@ import { APLICADO, ConfirmarMudancas } from "../mudancas";
 import styles from "../servidor.module.css";
 import css from "./configuracoes.module.css";
 
+const DESATUALIZADA = new Set(["previa_desatualizada", "revisao_desatualizada"]);
 const MEMORIAS = [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384];
 type Linha = { id: number; key: string; value: string; guardada: boolean };
 let proximo = 0;
-const numero = (valor: string, vezes = 1) => (valor.trim() === "" ? null : Math.round(Number(valor) * vezes));
-const texto = (valor: number | null, divisor = 1) => (valor === null ? "" : String(valor / divisor));
+// CPU e disco vão como a API guarda (inteiros, em % e MiB), sem arredondar nem limitar além dela.
+const numero = (valor: string) => (valor.trim() === "" ? null : Number(valor));
+const texto = (valor: number | null) => (valor === null ? "" : String(valor));
 
 /** O formulário começa da configuração do rascunho (ou da revisão atual, sem rascunho). */
 function Formulario({
@@ -33,7 +35,7 @@ function Formulario({
   const [version, setVersion] = useState(c.minecraftVersion);
   const [memory, setMemory] = useState(c.memoryMb);
   const [cpu, setCpu] = useState(texto(c.cpuPercent));
-  const [disk, setDisk] = useState(texto(c.diskMb, 1024));
+  const [disk, setDisk] = useState(texto(c.diskMb));
   const [linhas, setLinhas] = useState<Linha[]>(() => [
     ...Object.entries(c.properties).map(([key, value]) => ({ id: proximo++, key, value, guardada: false })),
     ...c.secretKeys.map((key) => ({ id: proximo++, key, value: "", guardada: true })),
@@ -48,6 +50,11 @@ function Formulario({
     lista.includes(atual) ? lista : [atual, ...lista];
   const mudar = (id: number, campo: Partial<Linha>) =>
     setLinhas((rows) => rows.map((row) => (row.id === id ? { ...row, ...campo } : row)));
+  // Se o nome deixa de ser (ou passa a ser) de senha, o campo troca de tipo: o valor sai antes de aparecer.
+  const renomear = (row: Linha, key: string) =>
+    mudar(row.id, { key, value: ehSenha(key) === ehSenha(row.key) ? row.value : "" });
+  const chaves = linhas.map((row) => row.key.trim()).filter(Boolean);
+  const repetida = chaves.find((key, i) => chaves.indexOf(key) !== i);
 
   return (
     <form
@@ -98,14 +105,14 @@ function Formulario({
             className="input mono"
             type="number"
             min={0}
-            step={10}
+            step={1}
             value={cpu}
             onChange={(e) => setCpu(e.target.value)}
           />
           <span className="hint">100 = 1 núcleo, 0 = sem limite. Vazio usa o padrão.</span>
         </div>
         <div className="field">
-          <label htmlFor="disco">Limite de disco, em GB (opcional)</label>
+          <label htmlFor="disco">Limite de disco, em MiB (opcional)</label>
           <input
             id="disco"
             className="input mono"
@@ -115,7 +122,7 @@ function Formulario({
             value={disk}
             onChange={(e) => setDisk(e.target.value)}
           />
-          <span className="hint">0 = sem limite. Vazio usa o padrão.</span>
+          <span className="hint">1 GB = 1024 MiB, 0 = sem limite. Vazio usa o padrão.</span>
         </div>
       </div>
 
@@ -135,7 +142,8 @@ function Formulario({
                 value={row.key}
                 readOnly={row.guardada}
                 placeholder="nome-da-chave"
-                onChange={(e) => mudar(row.id, { key: e.target.value })}
+                aria-invalid={row.key.trim() === repetida || undefined}
+                onChange={(e) => renomear(row, e.target.value)}
               />
               <input
                 className="input mono"
@@ -168,14 +176,18 @@ function Formulario({
           Adicionar chave
         </button>
       </fieldset>
-      {error && (
+      {(repetida || error) && (
         <p className="notice notice-error" role="alert">
           <CircleAlert />
-          {error}
+          {repetida ? `A chave ${repetida} aparece duas vezes. Deixe só uma linha com ela.` : error}
         </p>
       )}
       <div className={css.actions}>
-        <button type="submit" className={dirty ? "btn btn-primary" : "btn"} disabled={!dirty || sending}>
+        <button
+          type="submit"
+          className={dirty ? "btn btn-primary" : "btn"}
+          disabled={!dirty || sending || !!repetida}
+        >
           {sending ? "Salvando…" : "Salvar rascunho"}
         </button>
         <span className="hint muted">{dirty ? "Salvar não muda o servidor." : "Nada novo para salvar."}</span>
@@ -206,7 +218,7 @@ function montar(
     minecraftVersion,
     memoryMb,
     cpuPercent: numero(cpu),
-    diskMb: numero(disk, 1024),
+    diskMb: numero(disk),
     properties,
     secrets,
   };
@@ -268,8 +280,8 @@ function Configuracoes({ id }: { id: string }) {
         </div>
       ) : (
         <p className="muted">
-          Estes são os valores da revisão {draft.baseRevision}, que o servidor usa agora. Salvar guarda um
-          rascunho; o servidor só muda quando você publica.
+          Estes são os valores da revisão {draft.baseRevision}, a mais nova. Salvar guarda um rascunho; o
+          servidor só muda quando você publica.
         </p>
       )}
       {info && (
@@ -309,6 +321,7 @@ function Configuracoes({ id }: { id: string }) {
           try {
             const p = await r.publish({
               baseRevision: draft.baseRevision,
+              version: draft.version,
               confirmDowngrade,
               note: note || undefined,
             });
@@ -316,6 +329,11 @@ function Configuracoes({ id }: { id: string }) {
             avisar("");
             setAberto(false);
           } catch (err) {
+            // A prévia mudou (outra gravação ou outra revisão): a janela fica aberta com a nova.
+            if (err instanceof ApiError && DESATUALIZADA.has(err.code))
+              throw new Error(
+                "O rascunho mudou depois que você abriu esta janela. Confira a prévia nova e publique de novo.",
+              );
             if (!(err instanceof ApiError && err.code === "revisao_nao_aplicada")) throw err;
             avisar(err.message, true);
             setAberto(false);

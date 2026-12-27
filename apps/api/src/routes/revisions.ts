@@ -5,8 +5,8 @@ import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, type RevisionConfig, serverRevisions, servers } from "../db/schema.js";
-import { compare } from "../revisions/compare.js";
-import { RevisionRepos } from "../revisions/git.js";
+import { type Comparison as Compared, compare, fingerprint, withPending } from "../revisions/compare.js";
+import { HistoryUnavailable, RevisionRepos } from "../revisions/git.js";
 import {
   ensureRevisions,
   Installing,
@@ -68,8 +68,10 @@ export const Comparison = Type.Object({
     Type.Literal("restart"),
     Type.Literal("reinstall"),
   ]),
+  reasons: Type.Array(Type.String()),
   downgrade: Type.Boolean(),
 });
+const Preview = Type.Intersect([Comparison, Type.Object({ version: Type.String() })]);
 const Errors = { 401: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody };
 
 /** O que a tela vê de uma configuração: sem a URL e a imagem internas e sem o valor das senhas. */
@@ -86,6 +88,12 @@ export function publicConfig(config: RevisionConfig, secrets: Secrets) {
   };
 }
 
+/** O git das revisões falhou: nada foi gravado e dá para tentar de novo. */
+export function historyDown(reply: FastifyReply, error: unknown) {
+  reply.log.error({ err: error }, "o git das revisões falhou");
+  return apiError(reply, 503, "historico_indisponivel", "Não deu para gravar o histórico. Tente de novo.");
+}
+
 export const summary = (row: RevisionRow) => ({
   number: row.number,
   createdAt: row.createdAt.toISOString(),
@@ -95,6 +103,35 @@ export const summary = (row: RevisionRow) => ({
   commit: row.commit,
 });
 
+/**
+ * O que levar o servidor para `to` faz: as mudanças contam da revisão atual e o efeito também
+ * da revisão aplicada, se a última publicação não chegou ao servidor.
+ */
+export async function effectOf(
+  db: Db,
+  key: Buffer,
+  { server, current }: Pick<RevisionTarget, "server" | "current">,
+  to: RevisionConfig,
+  toSecrets: Secrets,
+): Promise<Compared> {
+  const open = (row: RevisionRow) =>
+    openSecrets(key, row.secretsEncrypted, revisionContext(row.serverId, row.number));
+  const direct = compare(current.config, open(current), to, toSecrets);
+  const appliedNumber = server.appliedRevision;
+  if (appliedNumber === null || appliedNumber === current.number) return direct;
+  const [applied] = await db
+    .select()
+    .from(serverRevisions)
+    .where(and(eq(serverRevisions.serverId, server.id), eq(serverRevisions.number, appliedNumber)));
+  if (!applied) return direct;
+  const pending = compare(applied.config, open(applied), to, toSecrets);
+  return withPending(direct, pending, appliedNumber, current.number);
+}
+
+/** Versão da prévia de voltar a uma revisão: muda se outra revisão for criada ou aplicada. */
+export const restoreVersion = (target: number, current: number, applied: number | null) =>
+  fingerprint("voltar", target, current, applied ?? current);
+
 export interface RevisionTarget {
   server: typeof servers.$inferSelect;
   machine: typeof machines.$inferSelect;
@@ -103,7 +140,7 @@ export interface RevisionTarget {
   current: RevisionRow;
 }
 
-/** Acha o servidor e garante a revisão 1; erros viram 404, 409 ou 502. */
+/** Acha o servidor e garante a revisão 1; erros viram 404, 409, 502 ou 503. */
 export async function withRevisions<T>(
   { db, config, repos }: { db: Db; config: Config; repos: RevisionRepos },
   reply: FastifyReply,
@@ -130,6 +167,7 @@ export async function withRevisions<T>(
       reply.log.warn({ err: error }, "não deu para ler o server.properties para a revisão 1");
       return machineDown(reply);
     }
+    if (error instanceof HistoryUnavailable) return historyDown(reply, error);
     throw error;
   }
   return run({ ...found, key, current });
@@ -205,15 +243,16 @@ export const revisionRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config 
       }),
   );
 
-  // O que muda se o servidor voltar para esta revisão: da atual para ela.
+  // O que muda se o servidor voltar para esta revisão: da atual para ela, mais o pendente.
   app.get(
     "/servers/:serverId/revisions/:number/diff",
-    { schema: { params: RevisionParams, response: { 200: Comparison, ...Errors } } },
+    { schema: { params: RevisionParams, response: { 200: Preview, ...Errors } } },
     async (request, reply) =>
       withRevisions(deps, reply, request.params.serverId, async ({ server, key, current }) => {
         const target = await findRevision(server.id, request.params.number);
         if (!target) return apiError(reply, 404, "nao_encontrado", "Revisão não encontrada.");
-        return compare(current.config, secretsOf(key, current), target.config, secretsOf(key, target));
+        const effect = await effectOf(db, key, { server, current }, target.config, secretsOf(key, target));
+        return { ...effect, version: restoreVersion(target.number, current.number, server.appliedRevision) };
       }),
   );
 };

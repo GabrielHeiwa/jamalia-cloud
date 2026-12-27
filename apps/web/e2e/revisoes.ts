@@ -59,6 +59,7 @@ function comparar(a: Config, b: Config) {
     changes: [...changes, ...resto],
     needs,
     downgrade: maisAntiga(a.minecraftVersion, b.minecraftVersion),
+    reasons: [] as string[],
   };
 }
 
@@ -69,8 +70,14 @@ const publica = ({ secrets, ...config }: Config) => ({
 });
 const erro = (status: number, error: string, message: string) => ({ status, json: { error, message } });
 
-/** Com `maquinaFora`, a revisão nova é criada mas não chega ao servidor, até alguém aplicar de novo. */
-export async function revisoesFalsas(page: Page, opcoes: { maquinaFora?: boolean } = {}) {
+/**
+ * `config` muda o que a revisão 1 guarda; `motivos` entra na prévia, como a API explica o efeito.
+ * Com `maquinaFora`, a revisão nova é criada mas não chega ao servidor, até alguém aplicar de novo.
+ */
+export async function revisoesFalsas(
+  page: Page,
+  opcoes: { config?: Partial<Config>; motivos?: string[]; maquinaFora?: boolean } = {},
+) {
   let maquinaFora = !!opcoes.maquinaFora;
   const revs = [
     {
@@ -88,11 +95,14 @@ export async function revisoesFalsas(page: Page, opcoes: { maquinaFora?: boolean
         diskMb: null,
         properties: { difficulty: "normal", "max-players": "20", motd: "Vale do Cedro" },
         secrets: { "rcon.password": "senha-antiga-do-rcon" },
+        ...opcoes.config,
       } as Config,
     },
   ];
   let rascunho: { config: Config; updatedAt: string } | null = null;
   let aplicada = 1;
+  // Cada mudança no rascunho troca a versão, como na API: publicar precisa mandar a que viu.
+  let edicao = 1;
   const atual = () => revs[revs.length - 1] as (typeof revs)[number];
   const resumo = ({ config: _, ...rev }: (typeof revs)[number]) => rev;
   function nova(config: Config, extra: { note?: string | null; restoredFrom?: number }) {
@@ -108,6 +118,7 @@ export async function revisoesFalsas(page: Page, opcoes: { maquinaFora?: boolean
     };
     const { needs } = comparar(antes.config, config);
     revs.push(rev);
+    edicao++;
     if (maquinaFora) return null;
     aplicada = rev.number;
     return {
@@ -144,14 +155,17 @@ export async function revisoesFalsas(page: Page, opcoes: { maquinaFora?: boolean
       );
     const verRascunho = () => {
       const config = rascunho?.config ?? base.config;
+      const previa = comparar(base.config, config);
       return route.fulfill({
         json: {
-          ...comparar(base.config, config),
+          ...previa,
+          reasons: [...previa.reasons, ...(opcoes.motivos ?? [])],
           saved: !!rascunho,
           baseRevision: base.number,
           config: publica(config),
           updatedAt: rascunho?.updatedAt ?? null,
           updatedBy: rascunho ? "dono" : null,
+          version: `v${edicao}`,
         },
       });
     };
@@ -165,10 +179,12 @@ export async function revisoesFalsas(page: Page, opcoes: { maquinaFora?: boolean
       const mesma = corpo.minecraftVersion === base.config.minecraftVersion;
       const config = { ...corpo, paperBuild: mesma ? base.config.paperBuild : 130, secrets };
       rascunho = { config, updatedAt: new Date().toISOString() };
+      edicao++;
       return verRascunho();
     }
     if (rota === "/draft" && metodo === "DELETE") {
       rascunho = null;
+      edicao++;
       return route.fulfill({ status: 204 });
     }
     if (rota === "/draft/publish") {
@@ -177,6 +193,8 @@ export async function revisoesFalsas(page: Page, opcoes: { maquinaFora?: boolean
         return route.fulfill(
           erro(409, "revisao_desatualizada", "Outra revisão foi publicada. Revise de novo."),
         );
+      if (corpo.version !== `v${edicao}`)
+        return route.fulfill(erro(409, "previa_desatualizada", "Algo mudou depois da prévia. Veja de novo."));
       const config = rascunho.config;
       rascunho = null;
       return responder(nova(config, { note: corpo.note }));
@@ -194,13 +212,29 @@ export async function revisoesFalsas(page: Page, opcoes: { maquinaFora?: boolean
     const alvo = revs.find((rev) => rev.number === Number(numero));
     if (!alvo) return route.fulfill(erro(404, "nao_encontrado", "Revisão não encontrada."));
     if (!acao) return route.fulfill({ json: { ...resumo(alvo), config: publica(alvo.config) } });
-    if (acao === "diff") return route.fulfill({ json: comparar(base.config, alvo.config) });
+    // Como na API, a prévia de voltar muda com a revisão atual e com a que está no servidor.
+    const versao = `voltar-${alvo.number}-${base.number}-${aplicada}`;
+    if (acao === "diff")
+      return route.fulfill({ json: { ...comparar(base.config, alvo.config), version: versao } });
     if (corpo.baseRevision !== base.number)
       return route.fulfill(
         erro(409, "revisao_desatualizada", "Outra revisão foi publicada. Revise de novo."),
       );
+    if (corpo.version !== versao)
+      return route.fulfill(erro(409, "previa_desatualizada", "Algo mudou depois da prévia. Veja de novo."));
     return responder(nova({ ...alvo.config }, { restoredFrom: alvo.number }));
   });
+
+  return {
+    /** Outra pessoa muda o rascunho enquanto a tela está aberta. */
+    editarPorFora(mudanca: Partial<Config>) {
+      rascunho = {
+        config: { ...(rascunho?.config ?? atual().config), ...mudanca },
+        updatedAt: new Date().toISOString(),
+      };
+      edicao++;
+    },
+  };
 }
 
 /** server.properties na pasta inicial, com o `managed` que a API manda para ele. */

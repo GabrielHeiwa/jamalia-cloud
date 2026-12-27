@@ -97,6 +97,9 @@ export function ConfirmarMudancas({
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  // Prévia nova (ex.: depois de um 409) pede a confirmação de novo, inclusive a da versão antiga.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: zera quando a prévia muda.
+  useEffect(() => setDowngrade(false), [comparison]);
   useEffect(() => {
     const el = dialog.current;
     if (open && !el?.open) {
@@ -131,10 +134,14 @@ export function ConfirmarMudancas({
         <h2 id="mudancas-titulo">{title}</h2>
         {children}
         <Mudancas changes={comparison.changes} />
-        <p className="notice notice-info">
+        <div className="notice notice-info">
           <RotateCw />
-          {AVISOS[comparison.needs]}
-        </p>
+          <span className={dialogo.efeito}>
+            {[AVISOS[comparison.needs], ...comparison.reasons].map((texto) => (
+              <span key={texto}>{texto}</span>
+            ))}
+          </span>
+        </div>
         {comparison.downgrade && (
           <label className="check">
             <input type="checkbox" checked={downgrade} onChange={(e) => setDowngrade(e.target.checked)} />
