@@ -234,5 +234,11 @@ export async function revisoesFalsas(
       };
       edicao++;
     },
+    /** Outra pessoa aplica de novo a revisão mais nova, que não tinha chegado ao servidor. */
+    aplicarPorFora() {
+      maquinaFora = false;
+      aplicada = atual().number;
+      edicao++;
+    },
   };
 }

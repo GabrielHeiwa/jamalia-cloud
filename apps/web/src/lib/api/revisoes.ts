@@ -12,6 +12,7 @@ export interface ServerConfig {
   properties: Record<string, string>;
   /** Só o nome das senhas guardadas: o valor nunca vem. */
   secretKeys: string[];
+  plugins: { name: string; version: string; source?: string; sha256?: string }[];
 }
 export type Needs = "nothing" | "live" | "restart" | "reinstall";
 export interface Change {
@@ -27,6 +28,10 @@ export interface Comparison {
   /** Por que o efeito é esse, inclusive o que ficou pendente de uma publicação que falhou. */
   reasons: string[];
   downgrade: boolean;
+}
+/** Prévia de voltar: a versão vai junto no pedido, para a API saber que nada mudou desde então. */
+export interface Preview extends Comparison {
+  version: string;
 }
 export interface Draft extends Comparison {
   saved: boolean;
@@ -77,8 +82,8 @@ export function revisoes(id: string) {
       request<Published>(`${base}/draft/publish`, { method: "POST", body }),
     list: () => request<Revisions>(`${base}/revisions`),
     get: (n: number) => request<RevisionSummary & { config: ServerConfig }>(`${base}/revisions/${n}`),
-    diff: (n: number) => request<Comparison>(`${base}/revisions/${n}/diff`),
-    restore: (n: number, body: { baseRevision: number; confirmDowngrade: boolean }) =>
+    diff: (n: number) => request<Preview>(`${base}/revisions/${n}/diff`),
+    restore: (n: number, body: { baseRevision: number; version: string; confirmDowngrade: boolean }) =>
       request<Published>(`${base}/revisions/${n}/restore`, { method: "POST", body }),
     apply: () => request<Published>(`${base}/revisions/apply`, { method: "POST" }),
   };

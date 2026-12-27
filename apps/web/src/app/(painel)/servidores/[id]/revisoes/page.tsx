@@ -4,18 +4,24 @@ import { CircleAlert, CircleCheck } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import type { ServerState } from "@/lib/api";
-import { type Comparison, revisoes, type ServerConfig } from "@/lib/api/revisoes";
+import { ApiError } from "@/lib/api";
+import { type Preview, revisoes, type ServerConfig } from "@/lib/api/revisoes";
 import { useResource } from "@/lib/use-resource";
 import { Ferramenta } from "../ferramenta";
 import { APLICADO, ConfirmarMudancas, NOMES, valor } from "../mudancas";
 import styles from "../servidor.module.css";
 import css from "./revisoes.module.css";
 
+const DESATUALIZADA = new Set(["previa_desatualizada", "revisao_desatualizada"]);
 const data = (iso: string) =>
   new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
-const AJUSTES = ["minecraftVersion", "memoryMb", "cpuPercent", "diskMb"] as const;
+const AJUSTES = ["minecraftVersion", "paperBuild", "memoryMb", "cpuPercent", "diskMb"] as const;
 
-/** Nomes do que mudou de uma revisão para a seguinte, calculado na tela com as duas configurações. */
+/**
+ * Nomes do que mudou de uma revisão para a seguinte, calculado na tela com as duas configurações.
+ * A API não publica revisão sem mudança e não manda o valor das senhas: se nada visível mudou,
+ * o que mudou foi uma senha.
+ */
 function resumo(antes: ServerConfig | undefined, depois: ServerConfig) {
   if (!antes) return "Estado do servidor ao ativar as revisões";
   const chaves = (a: object, b: object) => [...new Set([...Object.keys(a), ...Object.keys(b)])];
@@ -27,8 +33,9 @@ function resumo(antes: ServerConfig | undefined, depois: ServerConfig) {
     ...[...new Set([...antes.secretKeys, ...depois.secretKeys])].filter(
       (k) => antes.secretKeys.includes(k) !== depois.secretKeys.includes(k),
     ),
+    ...(JSON.stringify(antes.plugins) === JSON.stringify(depois.plugins) ? [] : ["Plugins"]),
   ];
-  return nomes.join(", ") || "Nada mudou";
+  return nomes.join(", ") || "Senha trocada (o valor não aparece)";
 }
 
 function Revisoes({ id, state }: { id: string; state: ServerState }) {
@@ -40,7 +47,7 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
   }, [r, state]);
   const { data: dados, error, reload } = useResource(carregar);
   const [aberta, setAberta] = useState<number>();
-  const [voltar, setVoltar] = useState<{ n: number; diff: Comparison }>();
+  const [voltar, setVoltar] = useState<{ n: number; diff: Preview }>();
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
@@ -183,7 +190,19 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
           confirmLabel={`Voltar para a revisão ${voltar.n}`}
           onClose={() => setVoltar(undefined)}
           onConfirm={async (confirmDowngrade) => {
-            const p = await r.restore(voltar.n, { baseRevision: atual, confirmDowngrade });
+            const { n, diff } = voltar;
+            let p: Awaited<ReturnType<typeof r.restore>>;
+            try {
+              p = await r.restore(n, { baseRevision: atual, version: diff.version, confirmDowngrade });
+            } catch (err) {
+              if (!(err instanceof ApiError && DESATUALIZADA.has(err.code))) throw err;
+              // A prévia mudou (outra revisão foi criada ou aplicada): a janela fica com a nova.
+              setVoltar({ n, diff: await r.diff(n) });
+              await reload();
+              throw new Error(
+                "Algo mudou depois que você abriu esta janela. Confira a prévia nova e confirme de novo.",
+              );
+            }
             setVoltar(undefined);
             await acao(
               async () =>

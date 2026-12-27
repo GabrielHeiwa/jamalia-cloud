@@ -227,7 +227,8 @@ function montar(
 function Configuracoes({ id }: { id: string }) {
   const r = useMemo(() => revisoes(id), [id]);
   const { data, error, reload } = useResource(
-    useCallback(() => Promise.all([r.draft(), api.listVersions()]), [r]),
+    // A lista só diz se a revisão mais nova já chegou ao servidor; sem ela, a tela segue.
+    useCallback(() => Promise.all([r.draft(), api.listVersions(), r.list().catch(() => null)]), [r]),
   );
   const [aberto, setAberto] = useState(false);
   const [info, setInfo] = useState("");
@@ -240,7 +241,8 @@ function Configuracoes({ id }: { id: string }) {
   };
   if (error && !data) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!data) return <span className="skeleton" aria-busy="true" />;
-  const [draft, versions] = data;
+  const [draft, versions, lista] = data;
+  const noServidor = lista?.appliedRevision;
 
   return (
     <section className={`panel ${styles.join}`}>
@@ -282,6 +284,16 @@ function Configuracoes({ id }: { id: string }) {
         <p className="muted">
           Estes são os valores da revisão {draft.baseRevision}, a mais nova. Salvar guarda um rascunho; o
           servidor só muda quando você publica.
+        </p>
+      )}
+      {/* Logo depois da falha ao publicar, o aviso de erro abaixo já diz isso com o mesmo link. */}
+      {noServidor != null && noServidor !== draft.baseRevision && !aplicar && (
+        <p className="notice notice-error">
+          <CircleAlert />
+          <span>
+            O servidor ainda usa a revisão {noServidor}: a {draft.baseRevision} não chegou a ele.{" "}
+            <Link href={`/servidores/${id}/revisoes`}>Abrir Revisões para aplicar de novo</Link>
+          </span>
         </p>
       )}
       {info && (
