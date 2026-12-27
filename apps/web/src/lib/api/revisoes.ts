@@ -56,7 +56,7 @@ export interface DraftInput {
 /** 409 `previa_desatualizada` traz a prévia de agora (StalePreview), lida também do disco da máquina. */
 export const previaNova = (err: unknown) =>
   err instanceof ApiError && err.code === "previa_desatualizada"
-    ? (err.body as { preview?: Preview } | undefined)?.preview
+    ? (err.body as { preview?: Preview & { baseRevision: number } } | undefined)?.preview
     : undefined;
 
 /** Igual à API: chave com password, passwd, secret ou token é senha. */
