@@ -13,7 +13,15 @@ import { buildApp } from "../src/app.js";
 import { SESSION_COOKIE } from "../src/auth/sessions.js";
 import { type Config, loadConfig } from "../src/config.js";
 import { createDb, runMigrations } from "../src/db/client.js";
-import { machines, servers, users } from "../src/db/schema.js";
+import { machines, type RevisionConfig, servers, users } from "../src/db/schema.js";
+import { RevisionRepos } from "../src/revisions/git.js";
+import {
+  addRevision,
+  latestRevision,
+  type RevisionRow,
+  type Secrets,
+  serial,
+} from "../src/revisions/store.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("Defina DATABASE_URL (use scripts/ci-local.sh)");
@@ -161,4 +169,19 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
       ...(payload ? { payload } : {}),
     });
   return { app, config, cookies, serverId, rows, api };
+}
+
+/** Grava a revisão seguinte só no histórico, sem mexer no servidor (como uma publicação que falhou). */
+export async function nextRevision(h: Harness, change: Partial<RevisionConfig>, secrets: Secrets = {}) {
+  const repos = new RevisionRepos(h.config.revisionsDir);
+  const key = h.config.secretKey ?? Buffer.alloc(0);
+  const meta = { authorId: null, authorName: "dono", note: null, restoredFrom: null, message: "teste" };
+  await serial(h.serverId, async () => {
+    const last = (await latestRevision(db, h.serverId)) as RevisionRow;
+    await addRevision(db, repos, key, h.serverId, {
+      ...meta,
+      config: { ...last.config, ...change },
+      secrets,
+    });
+  });
 }
