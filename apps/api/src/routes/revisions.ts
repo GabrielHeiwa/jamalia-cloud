@@ -5,7 +5,7 @@ import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, type RevisionConfig, serverRevisions, servers } from "../db/schema.js";
-import { RevisionRepos } from "../revisions/git.js";
+import { HistoryUnavailable, RevisionRepos } from "../revisions/git.js";
 import {
   ensureRevisions,
   Installing,
@@ -66,6 +66,12 @@ export function publicConfig(config: RevisionConfig, secrets: Secrets) {
   };
 }
 
+/** O git das revisões falhou: nada foi gravado e dá para tentar de novo. */
+export function historyDown(reply: FastifyReply, error: unknown) {
+  reply.log.error({ err: error }, "o git das revisões falhou");
+  return apiError(reply, 503, "historico_indisponivel", "Não deu para gravar o histórico. Tente de novo.");
+}
+
 export const summary = (row: RevisionRow) => ({
   number: row.number,
   createdAt: row.createdAt.toISOString(),
@@ -83,7 +89,7 @@ export const revisionRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config 
   app.addHook("preHandler", requireUser(db));
   const repos = new RevisionRepos(config.revisionsDir);
 
-  /** Acha o servidor e garante a revisão 1; erros viram 404, 409 ou 502. */
+  /** Acha o servidor e garante a revisão 1; erros viram 404, 409, 502 ou 503. */
   async function withRevisions<T>(
     reply: FastifyReply,
     serverId: string,
@@ -108,6 +114,7 @@ export const revisionRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config 
         reply.log.warn({ err: error }, "não deu para ler o server.properties para a revisão 1");
         return machineDown(reply);
       }
+      if (error instanceof HistoryUnavailable) return historyDown(reply, error);
       throw error;
     }
     return run(found.server, key);
