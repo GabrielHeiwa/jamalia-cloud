@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -131,6 +131,36 @@ describe("histórico de revisões", () => {
     expect(list.map((r: { commit: string }) => r.commit).sort()).toEqual(
       [two.commit, git("rev-parse", "HEAD~1")].sort(),
     );
+  });
+
+  it("a pasta do git some entre conferir e gravar: refaz a cadeia e o git bate com o banco", async () => {
+    h = await prepare(PROPERTIES);
+    expect((await h.api("GET", "/revisions")).statusCode).toBe(200);
+    const dir = join(h.config.revisionsDir, h.serverId);
+    const repos = new RevisionRepos(h.config.revisionsDir);
+    const has = repos.has.bind(repos);
+    vi.spyOn(repos, "has").mockImplementationOnce((id: string) => {
+      const found = has(id);
+      rmSync(dir, { recursive: true });
+      return found;
+    });
+    const first = await latestRevision(db, h.serverId);
+    const two = await serial(h.serverId, () =>
+      addRevision(db, repos, h.config.secretKey as Buffer, h.serverId, {
+        config: { ...(first?.config as RevisionConfig), memoryMb: 4096 },
+        secrets: {},
+        authorId: null,
+        authorName: "dono",
+        note: null,
+        restoredFrom: null,
+        message: "publica o rascunho",
+      }),
+    );
+    const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+    expect(git("rev-list", "--count", "HEAD")).toBe("2");
+    expect(git("rev-parse", "HEAD")).toBe(two.commit);
+    const list = (await h.api("GET", "/revisions")).json().revisions;
+    expect(list.map((r: { commit: string }) => r.commit)).toEqual([two.commit, git("rev-parse", "HEAD~1")]);
   });
 
   it("ativação interrompida antes de apontar para a revisão 1 termina na subida seguinte", async () => {
