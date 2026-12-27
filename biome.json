@@ -11,5 +11,12 @@
     ]
   },
   "formatter": { "indentStyle": "space", "lineWidth": 110 },
-  "linter": { "enabled": true, "rules": { "preset": "recommended" } }
+  "linter": { "enabled": true, "rules": { "preset": "recommended" } },
+  "overrides": [
+    {
+      "includes": ["apps/api/test/reconstruir-antes.test.ts"],
+      "formatter": { "enabled": false },
+      "assist": { "actions": { "source": { "organizeImports": "off" } } }
+    }
+  ]
 }

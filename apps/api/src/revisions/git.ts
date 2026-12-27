@@ -96,11 +96,18 @@ export class RevisionRepos {
     return this.git(dir, ["rev-parse", "HEAD"]);
   }
 
-  /** O commit anterior a `commit`, ou null se ele é o primeiro: confere se a cadeia seguiu. */
-  async parent(serverId: string, commit: string): Promise<string | null> {
+  /**
+   * Os commits que levam a `commit`, da raiz até ele, conferindo o pai de cada um: a raiz não
+   * tem pai e cada commit tem só o anterior. null se a história não é uma linha só.
+   */
+  async chain(serverId: string, commit: string): Promise<string[] | null> {
     try {
-      const line = await this.git(this.dir(serverId), ["rev-list", "--parents", "-n", "1", commit]);
-      return line.split(" ")[1] ?? null;
+      const args = ["rev-list", "--topo-order", "--reverse", "--parents", commit];
+      const lines = (await this.git(this.dir(serverId), args)).split("\n").map((line) => line.split(" "));
+      const linear = lines.every(
+        (line, i) => line.length === (i ? 2 : 1) && (!i || line[1] === lines[i - 1]?.[0]),
+      );
+      return linear ? lines.map(([id]) => id ?? "") : null;
     } catch (error) {
       throw new HistoryUnavailable("o git das revisões falhou", { cause: error });
     }
