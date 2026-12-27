@@ -71,7 +71,10 @@ export const Comparison = Type.Object({
   reasons: Type.Array(Type.String()),
   downgrade: Type.Boolean(),
 });
-const Preview = Type.Intersect([Comparison, Type.Object({ version: Type.String() })]);
+const Preview = Type.Intersect([
+  Comparison,
+  Type.Object({ baseRevision: Type.Integer(), version: Type.String() }),
+]);
 const Errors = { 401: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody };
 
 /** O que a tela vê de uma configuração: sem a URL e a imagem internas e sem o valor das senhas. */
@@ -252,7 +255,8 @@ export const revisionRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config 
         const target = await findRevision(server.id, request.params.number);
         if (!target) return apiError(reply, 404, "nao_encontrado", "Revisão não encontrada.");
         const effect = await effectOf(db, key, { server, current }, target.config, secretsOf(key, target));
-        return { ...effect, version: restoreVersion(target.number, current.number, server.appliedRevision) };
+        const version = restoreVersion(target.number, current.number, server.appliedRevision);
+        return { ...effect, baseRevision: current.number, version };
       }),
   );
 };

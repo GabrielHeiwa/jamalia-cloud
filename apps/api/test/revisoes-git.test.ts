@@ -137,6 +137,24 @@ describe("git das revisões", () => {
     expect(git("log", "--format=%s")).toBe("Revisão 2: memória 4096\nRevisão 1: memória 2048");
   });
 
+  it("falha depois do commit desfaz o commit, e a nova tentativa grava um só", async () => {
+    const { repos, git } = await makeRepos();
+    const first = await repos.commit(SERVER, null, revision(1, 2048));
+    const proto = RevisionRepos.prototype as unknown as {
+      git: (dir: string, args: string[]) => Promise<string>;
+    };
+    const real = proto.git;
+    vi.spyOn(proto, "git").mockImplementation(async function (this: unknown, ...args) {
+      if (args[1][0] === "rev-parse") throw new Error("ocupado");
+      return real.apply(this, args);
+    });
+    await expect(repos.commit(SERVER, first, revision(2, 4096))).rejects.toThrow(HistoryUnavailable);
+    vi.restoreAllMocks();
+    expect(git("log", "--format=%s")).toBe("Revisão 1: memória 2048");
+    await repos.commit(SERVER, first, revision(2, 4096));
+    expect(git("rev-list", "--count", "HEAD")).toBe("2");
+  });
+
   it("recusa um id que não é de servidor", async () => {
     const { repos } = await makeRepos();
     await expect(repos.commit("../fora", null, revision(1, 2048))).rejects.toThrow("id de servidor inválido");
