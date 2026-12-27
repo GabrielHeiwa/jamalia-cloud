@@ -1,4 +1,4 @@
-// Leitura e escrita do server.properties (formato .properties do Java, uma chave por linha).
+// Leitura e escrita do server.properties (formato .properties do Java).
 
 /** Senhas: nunca vão para o git, as diferenças ou a tela. */
 export const isSecretKey = (key: string) => /password|passwd|secret|token/i.test(key);
@@ -17,20 +17,50 @@ function unescapeJava(value: string): string {
   );
 }
 
-/** Chave e valor de uma linha `chave=valor` (ou `chave: valor`); null para comentário e linha vazia. */
-function entry(line: string): [string, string] | null {
-  const trimmed = line.trimStart();
+/** Uma entrada do arquivo: as linhas como estão no disco e o texto juntado como o Java junta. */
+export interface Block {
+  lines: string[];
+  text: string;
+}
+
+/**
+ * Junta as linhas como o Java: uma linha que termina com um número ímpar de barras continua na
+ * seguinte, sem os espaços do começo dela. Comentário não continua.
+ */
+export function blocks(text: string): Block[] {
+  const result: Block[] = [];
+  let open: Block | undefined;
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    const piece = open ? line.replace(/^[ \t\f]+/, "") : line;
+    const block = open ?? { lines: [], text: "" };
+    block.lines.push(line);
+    block.text += piece;
+    const slashes = /\\*$/.exec(piece)?.[0].length ?? 0;
+    const comment = !open && /^[ \t\f]*[#!]/.test(line);
+    open = !comment && slashes % 2 === 1 ? block : undefined;
+    if (open) block.text = block.text.slice(0, -1);
+    else result.push(block);
+  }
+  if (open) result.push(open);
+  return result;
+}
+
+/**
+ * Chave e valor de `chave=valor`, `chave: valor` ou `chave valor`; null para comentário e linha
+ * vazia. Como no Java, a chave termina no primeiro `=`, `:` ou espaço sem barra antes.
+ */
+export function entry(text: string): [string, string] | null {
+  const trimmed = text.replace(/^[ \t\f]+/, "");
   if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("!")) return null;
-  const match =
-    /^((?:\\.|[^=:\s\\])+)\s*[=:\s]\s*(.*)$/.exec(trimmed) ?? /^((?:\\.|[^=:\s\\])+)$/.exec(trimmed);
+  const match = /^((?:\\.|[^=:\s\\])+)[ \t\f]*(?:[=:][ \t\f]*)?(.*)$/.exec(trimmed);
   if (!match?.[1]) return null;
   return [unescapeJava(match[1]), unescapeJava(match[2] ?? "")];
 }
 
 export function parseProperties(text: string): Record<string, string> {
   const result: Record<string, string> = {};
-  for (const line of text.split(/\r?\n/)) {
-    const found = entry(line);
+  for (const block of blocks(text)) {
+    const found = entry(block.text);
     if (found) result[found[0]] = found[1];
   }
   return result;
