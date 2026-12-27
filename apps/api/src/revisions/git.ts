@@ -59,6 +59,10 @@ export class RevisionRepos {
     try {
       return await this.write(dir, head, revision);
     } catch (error) {
+      // A falha pode vir depois do commit (ao ler o identificador): o commit sai junto, para o
+      // git não ficar com uma revisão que o banco não tem. Se nem isso der, a próxima gravação
+      // volta para `head` antes de escrever.
+      await this.undo(serverId, head).catch(() => {});
       throw new HistoryUnavailable("o git das revisões falhou", { cause: error });
     }
   }
@@ -90,6 +94,11 @@ export class RevisionRepos {
     const message = `Revisão ${revision.number}: ${revision.message}`;
     await this.git(dir, ["commit", "-q", "--allow-empty", "-m", message], revision.author ?? "Jamalia Cloud");
     return this.git(dir, ["rev-parse", "HEAD"]);
+  }
+
+  /** O servidor tem repositório? Um volume novo chega sem nenhum. */
+  has(serverId: string) {
+    return existsSync(join(this.dir(serverId), ".git"));
   }
 
   /** Apaga o histórico junto com o servidor. */
