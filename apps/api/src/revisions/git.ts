@@ -96,6 +96,11 @@ export class RevisionRepos {
     return this.git(dir, ["rev-parse", "HEAD"]);
   }
 
+  /** O servidor tem repositório? Um volume novo chega sem nenhum. */
+  has(serverId: string) {
+    return existsSync(join(this.dir(serverId), ".git"));
+  }
+
   /** Apaga o histórico junto com o servidor. */
   async remove(serverId: string) {
     await rm(this.dir(serverId), { recursive: true, force: true });

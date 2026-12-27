@@ -1,9 +1,18 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { servers } from "../src/db/schema.js";
+import { type RevisionConfig, servers } from "../src/db/schema.js";
 import { RevisionRepos } from "../src/revisions/git.js";
+import {
+  addRevision,
+  bootstrapRevisions,
+  ensureRevisions,
+  latestRevision,
+  serial,
+} from "../src/revisions/store.js";
 import { db, type Harness, prepare, start, stop, wings } from "./apoio-revisoes.js";
 
 const PROPERTIES =
@@ -93,6 +102,53 @@ describe("histórico de revisões", () => {
     expect(removed.statusCode).toBe(204);
     expect(existsSync(join(h.config.revisionsDir, h.serverId))).toBe(false);
     expect((await h.api("GET", "/revisions")).statusCode).toBe(404);
+  });
+
+  it("volume novo sem o git: refaz o histórico a partir do banco antes da revisão nova", async () => {
+    h = await prepare(PROPERTIES);
+    expect((await h.api("GET", "/revisions")).statusCode).toBe(200);
+    const dir = join(h.config.revisionsDir, h.serverId);
+    await rm(dir, { recursive: true });
+    const repos = new RevisionRepos(h.config.revisionsDir);
+    const first = await latestRevision(db, h.serverId);
+    const two = await serial(h.serverId, () =>
+      addRevision(db, repos, h.config.secretKey as Buffer, h.serverId, {
+        config: { ...(first?.config as RevisionConfig), memoryMb: 4096 },
+        secrets: {},
+        authorId: null,
+        authorName: "dono",
+        note: null,
+        restoredFrom: null,
+        message: "publica o rascunho",
+      }),
+    );
+    const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+    expect(git("log", "--format=%s")).toBe(
+      "Revisão 2: publica o rascunho\nRevisão 1: estado do servidor ao ativar as revisões",
+    );
+    expect(JSON.parse(git("show", "HEAD~1:servidor.json")).senhas).toEqual(["rcon.password"]);
+    const list = (await h.api("GET", "/revisions")).json().revisions;
+    expect(list.map((r: { commit: string }) => r.commit).sort()).toEqual(
+      [two.commit, git("rev-parse", "HEAD~1")].sort(),
+    );
+  });
+
+  it("ativação interrompida antes de apontar para a revisão 1 termina na subida seguinte", async () => {
+    h = await prepare(PROPERTIES);
+    const repos = new RevisionRepos(h.config.revisionsDir);
+    const { server, machine } = await h.rows();
+    vi.spyOn(db, "update").mockImplementationOnce(() => {
+      throw new Error("interrupção");
+    });
+    await expect(ensureRevisions(db, h.config, repos, server, machine)).rejects.toThrow("interrupção");
+    vi.restoreAllMocks();
+    expect((await h.rows()).server.appliedRevision).toBeNull();
+    await bootstrapRevisions(db, h.config, repos, h.app.log);
+    expect((await h.rows()).server.appliedRevision).toBe(1);
+    expect((await h.api("GET", "/revisions")).json()).toMatchObject({
+      currentRevision: 1,
+      appliedRevision: 1,
+    });
   });
 
   it("pede login", async () => {
