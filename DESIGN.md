@@ -149,7 +149,7 @@ Configurações salva só um rascunho. Enquanto houver rascunho, um aviso índig
 
 Publicar e Voltar para uma revisão usam o mesmo diálogo largo: tabela O que muda, Antes e Depois, aviso índigo quando o servidor reinicia ou reinstala, e confirmação extra para versão mais antiga. Senha aparece só como nova, trocada ou apagada.
 
-Em Revisões, a tabela mostra número, data, autor e o que mudou; a revisão que está na máquina leva o selo No servidor. Ver abre a configuração abaixo da tabela. Revisão publicada que não chegou à máquina vira aviso vermelho com Aplicar de novo. No editor de arquivos, o `server.properties` abre só para leitura, com link para Configurações.
+Em Revisões, a tabela mostra número, data, autor e o que mudou; a revisão que está na máquina leva o selo No servidor. Ver abre a configuração abaixo da tabela. Revisão publicada que não chegou à máquina vira aviso vermelho com Aplicar de novo.
 
 ## Máquinas
 

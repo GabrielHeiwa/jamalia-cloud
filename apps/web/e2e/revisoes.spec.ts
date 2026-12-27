@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { arquivoGerenciado, revisoesFalsas } from "./revisoes";
+import { revisoesFalsas } from "./revisoes";
 import { abrir, fotos } from "./servidor";
 
 const botao = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -112,22 +112,6 @@ test("revisão que não chegou ao servidor e aplicar de novo", async ({ page }) 
   await botao(page, "Aplicar de novo").click();
   await expect(page.getByText("Revisão 2 aplicada. O servidor reiniciou com as mudanças.")).toBeVisible();
   await expect(page.getByText("ainda não chegou ao servidor")).toHaveCount(0);
-});
-
-test("server.properties só para leitura no editor de arquivos", async ({ page }) => {
-  await abrir(page);
-  await revisoesFalsas(page);
-  await arquivoGerenciado(page);
-  await page.getByRole("link", { name: "Arquivos" }).click();
-  await botao(page, "server.properties").click();
-  await expect(page.getByLabel("Conteúdo")).toHaveValue(/max-players=20/);
-  await expect(page.getByLabel("Conteúdo")).not.toBeEditable();
-  await expect(page.getByText("Somente leitura. Edite pelas Configurações do servidor.")).toBeVisible();
-  await expect(botao(page, "Salvar")).toHaveCount(0);
-  await fotos(page, "28-arquivo-gerenciado");
-  await page.getByRole("link", { name: "Abrir Configurações" }).click();
-  await expect(page).toHaveURL(/\/configuracoes$/);
-  await expect(page.getByText("Estes são os valores da revisão 1")).toBeVisible();
 });
 
 // Rodada 2 (#43): a tela aceita os valores que a API aceita.

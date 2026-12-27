@@ -25,16 +25,9 @@ async function pedido(id: string, route: string, path: string, init?: RequestIni
   return r;
 }
 
-/** Arquivo que o painel controla e só muda por outra tela (o server.properties, pelas Configurações). */
-export type Gerenciado = { path: string; editIn: string; message: string };
-const semBarra = (path: string) => path.replace(/^\/+/, "");
-
-export async function listar(id: string, path: string): Promise<{ entries: Item[]; managed: Gerenciado[] }> {
-  const { entries, managed = [] } = await (await pedido(id, "", path)).json();
-  return { entries, managed: managed.map((m: Gerenciado) => ({ ...m, path: semBarra(m.path) })) };
+export async function listar(id: string, path: string): Promise<Item[]> {
+  return (await (await pedido(id, "", path)).json()).entries;
 }
-export const gerenciado = (lista: Gerenciado[], item: Item) =>
-  lista.find((m) => m.path === semBarra(item.path));
 
 export async function baixar(id: string, path: string) {
   return (await pedido(id, "/download", path)).blob();
