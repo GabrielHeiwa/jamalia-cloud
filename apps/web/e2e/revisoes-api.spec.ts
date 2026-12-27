@@ -141,6 +141,8 @@ test("publicar e voltar com o servidor ligado esperam o reinício real", async (
     ).toBeVisible({
       timeout: 70_000,
     });
+    // O topo já diz Ligado, sem esperar a leitura de 5 s.
+    await expect(page.locator("h1 + .status")).toHaveText("Ligado", { timeout: 2_000 });
   } finally {
     await fetch(`${wings}/e2e/lento?ms=0`, { method: "POST" });
   }
@@ -167,6 +169,7 @@ test("publicar e voltar com o servidor ligado esperam o reinício real", async (
   await expect(page.getByText("Pronto: a revisão 3 usa as configurações da revisão 1.")).toBeVisible({
     timeout: 30_000,
   });
+  await expect(page.locator("h1 + .status")).toHaveText("Ligado", { timeout: 2_000 });
   await expect(page.locator("body")).not.toContainText("senha-");
   const disco = await (await fetch(arquivo(uuid))).text();
   expect(disco).toContain("max-players=20");

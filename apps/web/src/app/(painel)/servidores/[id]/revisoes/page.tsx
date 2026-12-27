@@ -38,7 +38,15 @@ function resumo(antes: ServerConfig | undefined, depois: ServerConfig) {
   return nomes.join(", ") || "Senha trocada (o valor não aparece)";
 }
 
-function Revisoes({ id, state }: { id: string; state: ServerState }) {
+function Revisoes({
+  id,
+  state,
+  atualizar,
+}: {
+  id: string;
+  state: ServerState;
+  atualizar: () => Promise<void>;
+}) {
   const r = useMemo(() => revisoes(id), [id]);
   const carregar = useCallback(async () => {
     const lista = await r.list();
@@ -63,7 +71,8 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
     } catch (err) {
       setFalha(err instanceof Error ? err.message : "Não deu certo. Tente de novo.");
     }
-    await reload();
+    // Voltar e aplicar podem reiniciar o servidor: o topo mostra o estado de agora.
+    await Promise.all([reload(), atualizar()]);
   }
 
   return (
@@ -231,6 +240,10 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
 
 export default function RevisoesPage() {
   return (
-    <Ferramenta>{(server) => <Revisoes id={server.id} state={server.state} key={server.id} />}</Ferramenta>
+    <Ferramenta>
+      {(server, atualizar) => (
+        <Revisoes id={server.id} state={server.state} atualizar={atualizar} key={server.id} />
+      )}
+    </Ferramenta>
   );
 }
