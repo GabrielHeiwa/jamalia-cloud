@@ -67,11 +67,18 @@ test("leitura lenta • a lista de servidores com a resposta levando 5,6 s (lê 
   await expect(page.getByTestId("servidor")).toHaveCount(1, { timeout: 15_000 });
 });
 
-/**
- * Como no QA7 R1: a lista lida depois do 409 fica presa e só chega depois da lista da confirmação.
- * `presa` é o que a lista antiga traz; `nova`, como termina a leitura feita depois de aplicar.
- */
-async function listaAntigaDepois(page: Page, presa: "velha" | "falha", nova: "ok" | "falha") {
+const rev = (number: number) => ({
+  number,
+  author: "dono",
+  createdAt: "2026-12-20T12:00:00.000Z",
+  note: null,
+  restoredFrom: null,
+  commit: `c${number}`,
+});
+const listaVelha = { json: { currentRevision: 3, appliedRevision: 1, revisions: [rev(3), rev(2), rev(1)] } };
+
+/** Como no QA7 R1: a revisão 3 está pendente e Aplicar de novo recebe 409 com a prévia nova. */
+async function aplicarCom409(page: Page) {
   await abrir(page);
   const r = await revisoesFalsas(page, { maquinaFora: true });
   r.publicarPorFora({ cpuPercent: 125 });
@@ -98,14 +105,15 @@ async function listaAntigaDepois(page: Page, presa: "velha" | "falha", nova: "ok
       },
     });
   });
-  const rev = (number: number) => ({
-    number,
-    author: "dono",
-    createdAt: "2026-12-20T12:00:00.000Z",
-    note: null,
-    restoredFrom: null,
-    commit: `c${number}`,
-  });
+  return { aplicar, pedidos: () => pedidos };
+}
+
+/**
+ * A lista lida depois do 409 fica presa e só chega depois da lista da confirmação.
+ * `presa` é o que a lista antiga traz; `nova`, como termina a leitura feita depois de aplicar.
+ */
+async function listaAntigaDepois(page: Page, presa: "velha" | "falha", nova: "ok" | "falha") {
+  const { aplicar, pedidos } = await aplicarCom409(page);
   let leituras = 0;
   let soltar = () => {};
   const espera = new Promise<void>((ok) => {
@@ -116,11 +124,7 @@ async function listaAntigaDepois(page: Page, presa: "velha" | "falha", nova: "ok
     if (n === 2 && nova === "falha") return route.fulfill(falha);
     if (n !== 1) return route.fallback();
     await espera;
-    await route.fulfill(
-      presa === "falha"
-        ? falha
-        : { json: { currentRevision: 3, appliedRevision: 1, revisions: [rev(3), rev(2), rev(1)] } },
-    );
+    await route.fulfill(presa === "falha" ? falha : listaVelha);
   });
   const alvo = page.getByRole("dialog").getByRole("button", { name: "Aplicar a revisão 3" });
   try {
@@ -128,7 +132,7 @@ async function listaAntigaDepois(page: Page, presa: "velha" | "falha", nova: "ok
     await expect(alvo).toBeEnabled();
     await expect.poll(() => leituras).toBe(1);
     await alvo.click();
-    await expect.poll(() => pedidos).toBe(2);
+    await expect.poll(pedidos).toBe(2);
     await expect.poll(() => leituras).toBe(2);
     await expect(page.getByText(/^Revisão 3 aplicada\./)).toBeVisible();
   } finally {
@@ -158,4 +162,53 @@ test("leitura fora de ordem • com a leitura nova falhando, a lista antiga que 
   await expect(aplicar).toHaveCount(0);
   await expect(page.getByText(/ainda não chegou ao servidor/)).toHaveCount(0);
   await expect(page.getByText("No servidor", { exact: true })).toHaveCount(0);
+});
+
+test("leitura fora de ordem • a lista antiga que chega antes da nova não destrava Aplicar de novo", async ({
+  page,
+}) => {
+  const { aplicar, pedidos } = await aplicarCom409(page);
+  let leituras = 0;
+  let entregues = 0;
+  const soltar: (() => void)[] = [];
+  const esperas = [0, 1].map(
+    (i) =>
+      new Promise<void>((ok) => {
+        soltar[i] = ok;
+      }),
+  );
+  // As duas leituras ficam presas: a de depois do 409 (velha) chega primeiro, com a da confirmação ainda a caminho.
+  await page.route(/\/revisions$/, async (route) => {
+    const n = ++leituras;
+    if (n > 2) return route.fallback();
+    await esperas[n - 1];
+    if (n === 1) await route.fulfill(listaVelha);
+    else await route.fallback();
+    entregues++;
+  });
+  const alvo = page.getByRole("dialog").getByRole("button", { name: "Aplicar a revisão 3" });
+  try {
+    await aplicar.click();
+    await expect(alvo).toBeEnabled();
+    await expect.poll(() => leituras).toBe(1);
+    await alvo.click();
+    await expect.poll(pedidos).toBe(2);
+    await expect.poll(() => leituras).toBe(2);
+    soltar[0]?.();
+    await expect.poll(() => entregues).toBe(1);
+    // A primeira ação terminou com a lista velha, e a nova ainda não chegou: nada de aviso de pendência
+    // nem Aplicar de novo para clicar.
+    await expect(page.getByText(/^Aplicando a revisão 3/)).toHaveCount(0);
+    await expect(page.getByText("Atualizando a lista de revisões.")).toBeVisible();
+    await expect(page.getByText(/ainda não chegou ao servidor/)).toHaveCount(0);
+    await expect(aplicar).toHaveCount(0);
+  } finally {
+    for (const s of soltar) s();
+  }
+  await page.waitForLoadState("networkidle");
+  const linha = page.getByRole("row").filter({ has: page.getByText("Revisão 3", { exact: true }) });
+  await expect(linha).toContainText("No servidor");
+  await expect(page.getByText(/^Revisão 3 aplicada\./)).toBeVisible();
+  await expect(aplicar).toHaveCount(0);
+  expect(pedidos()).toBe(2);
 });
