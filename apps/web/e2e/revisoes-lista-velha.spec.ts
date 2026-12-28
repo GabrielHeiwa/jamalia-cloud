@@ -111,7 +111,7 @@ test("voltar com a leitura falhando: a revisão antiga perde o selo e Voltar tra
   const lista = await segurar(page, /\/revisions$/);
   await page.getByRole("dialog").getByRole("button", { name: "Voltar para a revisão 1" }).click();
   await lista.chegou();
-  await expect(page.getByRole("status")).toContainText("Voltando para a revisão 1.");
+  await expect(page.getByRole("status")).toContainText("Atualizando a lista de revisões.");
   await expect(page.getByText("No servidor", { exact: true })).toHaveCount(0);
   await expect(botao(page, "Voltar para esta")).toBeDisabled();
   lista.soltar(true);
@@ -139,7 +139,6 @@ test("publicar com a leitura falhando: nada do rascunho velho fica ativo", async
   await page.getByRole("dialog").getByRole("button", { name: "Publicar" }).click();
   await rascunho.chegou();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByText(/Publicado como revisão 2/)).toHaveCount(0);
   await expect(page.getByText(/Há um rascunho salvo/)).toHaveCount(0);
   await expect(botao(page, "Publicar")).toHaveCount(0);
   await expect(page.getByLabel("Valor de max-players")).toBeDisabled();

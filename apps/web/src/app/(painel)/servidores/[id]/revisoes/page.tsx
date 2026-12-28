@@ -24,11 +24,6 @@ const semMemoria = (err: unknown, n: number) =>
       )
     : err;
 const AJUSTES = ["minecraftVersion", "paperBuild", "memoryMb", "cpuPercent", "diskMb"] as const;
-const aplicando = (n: number) =>
-  `Aplicando a revisão ${n} no servidor. Se ele precisar reiniciar, pode levar até 3 minutos.`;
-/** O pedido que está correndo; `repetir` mantém o aviso da revisão pendente, com o botão travado. */
-type Andamento = { texto: string; repetir?: boolean };
-type Fim = { texto?: string; erro?: string };
 
 /**
  * Nomes do que mudou de uma revisão para a seguinte, calculado na tela com as duas configurações.
@@ -72,17 +67,15 @@ function Revisoes({
   const [repetir, setRepetir] = useState<{ mostrada: number; previa: PreviaNova }>();
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
-  const [andamento, setAndamento] = useState<Andamento>();
-  // Depois de aplicar, publicar ou voltar, a lista na tela é a de antes até uma leitura nova dar certo:
-  // nada de aviso, selo "No servidor" ou botão que dependa dela.
-  const [velha, setVelha] = useState(false);
-  const [lendo, setLendo] = useState(false);
+  const [aplicando, setAplicando] = useState(false);
+  // Depois de aplicar ou voltar, a lista na tela é a de antes até uma leitura nova dar certo: nada de
+  // aviso, selo "No servidor" ou botão que dependa dela.
+  const [lista, setLista] = useState<"ok" | "lendo" | "falhou">("ok");
+  const velha = lista !== "ok";
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!dados) return <span className="skeleton" aria-busy="true" />;
   const { currentRevision: atual, appliedRevision, revisions, configs } = dados;
   const vista = aberta === undefined ? undefined : configs.get(aberta);
-  const pendente = appliedRevision !== atual && state !== "installing";
-  const aplicandoAqui = pendente && !!andamento?.repetir;
 
   /** Aplica a revisão que a tela mostra; o número da mensagem é o que a API diz que aplicou. */
   async function aplicar(alvo: { revision: number; version?: string }) {
@@ -90,31 +83,9 @@ function Revisoes({
     return `Revisão ${p.revision.number} aplicada. ${APLICADO[p.applied]}`;
   }
 
-  /** Lê a lista e o topo de novo (aplicar e voltar podem reiniciar). Diz se a lista veio. */
-  async function ler() {
-    const [ok] = await Promise.all([reload(), atualizar()]);
-    return ok;
-  }
-
-  /** Começo de toda ação que muda o servidor: a lista de agora deixa de valer e os botões travam. */
-  function comecar(andando: Andamento) {
-    setAndamento(andando);
-    setVelha(true);
+  async function acao(job: () => Promise<string>) {
     setInfo("");
     setFalha("");
-  }
-
-  /** A mensagem só aparece com a lista nova. Se a leitura falha, a tela oferece ler de novo. */
-  async function terminar({ texto = "", erro = "" }: Fim) {
-    const ok = await ler();
-    setVelha(!ok);
-    setInfo(texto);
-    setFalha(erro);
-    setAndamento(undefined);
-  }
-
-  async function acao(andando: Andamento, job: () => Promise<string>) {
-    comecar(andando);
     let texto = "";
     let erro = "";
     try {
@@ -122,45 +93,38 @@ function Revisoes({
     } catch (err) {
       erro = err instanceof Error ? err.message : "Não deu certo. Tente de novo.";
     }
-    await terminar({ texto, erro });
+    // Voltar e aplicar podem reiniciar o servidor: o topo mostra o estado de agora. A mensagem só
+    // aparece com a lista nova, para a tela não mostrar o sucesso junto com o aviso de pendência.
+    await ler();
+    setInfo(texto);
+    setFalha(erro);
   }
 
-  /** Confirmar numa janela: a mesma trava. Se a janela continua aberta com um erro, a lista é lida de novo. */
-  async function naJanela(andando: Andamento, job: () => Promise<Fim>) {
-    comecar(andando);
-    let fim: Fim;
-    try {
-      fim = await job();
-    } catch (err) {
-      const ok = await ler();
-      setVelha(!ok);
-      setAndamento(undefined);
-      throw err;
-    }
-    await terminar(fim);
-  }
-
-  /** Só lê a lista de novo: não repete a aplicação. */
-  async function lerDeNovo() {
-    setLendo(true);
-    const ok = await ler();
-    setVelha(!ok);
-    setLendo(false);
+  /** Lê a lista e o topo de novo. Se a leitura falha, a tela só oferece ler de novo, sem repetir nada. */
+  async function ler() {
+    setLista("lendo");
+    const [ok] = await Promise.all([reload(), atualizar()]);
+    setLista(ok ? "ok" : "falhou");
   }
 
   /** O botão do aviso fica travado enquanto o pedido corre: um clique duplo manda um pedido só. */
-  function aplicarDeNovo() {
-    return acao({ texto: aplicando(atual), repetir: true }, async () => {
-      try {
-        return await aplicar({ revision: atual });
-      } catch (err) {
-        // Outra publicação entrou ou o efeito mudou: nada foi aplicado; a janela mostra a prévia nova.
-        const agora = previaNova(err);
-        if (!agora) throw semMemoria(err, atual);
-        setRepetir({ mostrada: atual, previa: agora });
-        return "";
-      }
-    });
+  async function aplicarDeNovo() {
+    setAplicando(true);
+    try {
+      await acao(async () => {
+        try {
+          return await aplicar({ revision: atual });
+        } catch (err) {
+          // Outra publicação entrou ou o efeito mudou: nada foi aplicado; a janela mostra a prévia nova.
+          const agora = previaNova(err);
+          if (!agora) throw semMemoria(err, atual);
+          setRepetir({ mostrada: atual, previa: agora });
+          return "";
+        }
+      });
+    } finally {
+      setAplicando(false);
+    }
   }
 
   return (
@@ -170,50 +134,41 @@ function Revisoes({
         Cada publicação vira uma revisão. Voltar para uma revisão antiga muda só as configurações: o mundo
         fica como está.
       </p>
-      {pendente && (!velha || aplicandoAqui) && (
+      {appliedRevision !== atual && state !== "installing" && (aplicando || !velha) && (
         <div
-          role={andamento ? "status" : "alert"}
-          className={`notice ${andamento ? "notice-info" : "notice-error"} ${css.aviso}`}
+          role={aplicando ? "status" : "alert"}
+          className={`notice ${aplicando ? "notice-info" : "notice-error"} ${css.aviso}`}
         >
-          {andamento ? <RotateCw /> : <CircleAlert />}
+          {aplicando ? <RotateCw /> : <CircleAlert />}
           <span>
-            {andamento
-              ? andamento.texto
+            {aplicando
+              ? `Aplicando a revisão ${atual} no servidor. Se ele precisar reiniciar, pode levar até 3 minutos.`
               : `A revisão ${atual} foi publicada, mas ainda não chegou ao servidor.`}
           </span>
           <button
             type="button"
             className="btn"
-            disabled={velha}
-            aria-busy={!!andamento || undefined}
+            disabled={aplicando || velha}
+            aria-busy={aplicando || undefined}
             onClick={aplicarDeNovo}
           >
             Aplicar de novo
           </button>
         </div>
       )}
-      {andamento && !aplicandoAqui && (
-        <div role="status" className="notice notice-info">
-          <RotateCw />
-          {andamento.texto}
-        </div>
-      )}
-      {velha && !andamento && (
+      {velha && !aplicando && (
         <div role="status" className={`notice ${css.aviso}`}>
-          <CircleAlert />
+          {lista === "lendo" ? <RotateCw /> : <CircleAlert />}
           <span>
-            Não deu para ler a lista de revisões depois da mudança, então ela pode estar desatualizada.
-            Atualizar só lê a lista; não repete a mudança.
+            {lista === "lendo"
+              ? "Atualizando a lista de revisões."
+              : "Não deu para ler a lista de revisões depois da mudança, então ela pode estar desatualizada. Atualizar só lê a lista; não repete a mudança."}
           </span>
-          <button
-            type="button"
-            className="btn"
-            disabled={lendo}
-            aria-busy={lendo || undefined}
-            onClick={lerDeNovo}
-          >
-            Atualizar a lista
-          </button>
+          {lista === "falhou" && (
+            <button type="button" className="btn" onClick={ler}>
+              Atualizar a lista
+            </button>
+          )}
         </div>
       )}
       {info && (
@@ -228,7 +183,7 @@ function Revisoes({
           {falha}
         </p>
       )}
-      <table className="table" aria-busy={velha || undefined}>
+      <table className="table">
         <thead>
           <tr>
             <th>Revisão</th>
@@ -279,7 +234,7 @@ function Revisoes({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={velha || lendo}
+                disabled={velha}
                 onClick={() =>
                   r.diff(aberta).then(
                     (diff) => setVoltar({ n: aberta, diff }),
@@ -320,24 +275,25 @@ function Revisoes({
           comparison={repetir.previa}
           confirmLabel={`Aplicar a revisão ${repetir.previa.baseRevision}`}
           onClose={() => setRepetir(undefined)}
-          onConfirm={() =>
-            naJanela({ texto: aplicando(repetir.previa.baseRevision), repetir: true }, async () => {
-              const { baseRevision, version, needs } = repetir.previa;
-              let texto: string;
-              try {
-                texto = await aplicar({ revision: baseRevision, version });
-              } catch (err) {
-                const agora = previaNova(err);
-                if (!agora) throw semMemoria(err, baseRevision);
-                setRepetir({ mostrada: baseRevision, previa: agora });
-                throw new Error(
-                  `Algo mudou depois que você abriu esta janela.${efeitoMudou(needs, agora.needs)} Confira a prévia nova e confirme de novo.`,
-                );
-              }
-              setRepetir(undefined);
-              return { texto };
-            })
-          }
+          onConfirm={async () => {
+            const { baseRevision, version, needs } = repetir.previa;
+            let texto: string;
+            try {
+              texto = await aplicar({ revision: baseRevision, version });
+            } catch (err) {
+              const agora = previaNova(err);
+              if (!agora) throw semMemoria(err, baseRevision);
+              setRepetir({ mostrada: baseRevision, previa: agora });
+              await reload();
+              throw new Error(
+                `Algo mudou depois que você abriu esta janela.${efeitoMudou(needs, agora.needs)} Confira a prévia nova e confirme de novo.`,
+              );
+            }
+            setRepetir(undefined);
+            setAplicando(true);
+            await acao(async () => texto);
+            setAplicando(false);
+          }}
         >
           <p>
             {repetir.previa.baseRevision === repetir.mostrada
@@ -355,48 +311,44 @@ function Revisoes({
           comparison={voltar.diff}
           confirmLabel={`Voltar para a revisão ${voltar.n}`}
           onClose={() => setVoltar(undefined)}
-          onConfirm={(confirmDowngrade) =>
-            naJanela(
-              {
-                texto: `Voltando para a revisão ${voltar.n}. Se o servidor precisar reiniciar, pode levar até 3 minutos.`,
-              },
-              async () => {
-                const { n, diff } = voltar;
-                let p: Awaited<ReturnType<typeof r.restore>>;
-                try {
-                  p = await r.restore(n, {
-                    baseRevision: diff.baseRevision,
-                    version: diff.version,
-                    confirmDowngrade,
-                  });
-                } catch (err) {
-                  // Revisão criada, mas não chegou ao servidor: a lista mostra o aviso com Aplicar de novo.
-                  if (err instanceof ApiError && err.code === "revisao_nao_aplicada") {
-                    setVoltar(undefined);
-                    return { erro: err.message };
-                  }
-                  // O efeito mudou e a API mandou a prévia de agora: a janela mostra esta e pede de novo.
-                  const agora = previaNova(err);
-                  if (agora) {
-                    setVoltar({ n, diff: agora });
-                    throw new Error(
-                      `Algo mudou depois que você abriu esta janela.${efeitoMudou(diff.needs, agora.needs)} Confira a prévia nova e confirme de novo.`,
-                    );
-                  }
-                  if (!(err instanceof ApiError && DESATUALIZADA.has(err.code))) throw err;
-                  // A prévia mudou (outra revisão foi criada ou aplicada): a janela fica com a nova.
-                  setVoltar({ n, diff: await r.diff(n) });
-                  throw new Error(
-                    "Algo mudou depois que você abriu esta janela. Confira a prévia nova e confirme de novo.",
-                  );
-                }
+          onConfirm={async (confirmDowngrade) => {
+            const { n, diff } = voltar;
+            let p: Awaited<ReturnType<typeof r.restore>>;
+            try {
+              p = await r.restore(n, {
+                baseRevision: diff.baseRevision,
+                version: diff.version,
+                confirmDowngrade,
+              });
+            } catch (err) {
+              // Revisão criada, mas não chegou ao servidor: a lista mostra o aviso com Aplicar de novo.
+              if (err instanceof ApiError && err.code === "revisao_nao_aplicada") {
                 setVoltar(undefined);
-                return {
-                  texto: `Pronto: a revisão ${p.revision.number} usa as configurações da revisão ${voltar.n}. ${APLICADO[p.applied]}`,
-                };
-              },
-            )
-          }
+                return acao(() => Promise.reject(err));
+              }
+              // O efeito mudou e a API mandou a prévia de agora: a janela mostra esta e pede de novo.
+              const agora = previaNova(err);
+              if (agora) {
+                setVoltar({ n, diff: agora });
+                await reload();
+                throw new Error(
+                  `Algo mudou depois que você abriu esta janela.${efeitoMudou(diff.needs, agora.needs)} Confira a prévia nova e confirme de novo.`,
+                );
+              }
+              if (!(err instanceof ApiError && DESATUALIZADA.has(err.code))) throw err;
+              // A prévia mudou (outra revisão foi criada ou aplicada): a janela fica com a nova.
+              setVoltar({ n, diff: await r.diff(n) });
+              await reload();
+              throw new Error(
+                "Algo mudou depois que você abriu esta janela. Confira a prévia nova e confirme de novo.",
+              );
+            }
+            setVoltar(undefined);
+            await acao(
+              async () =>
+                `Pronto: a revisão ${p.revision.number} usa as configurações da revisão ${voltar.n}. ${APLICADO[p.applied]}`,
+            );
+          }}
         >
           <p>
             O painel cria a revisão {voltar.diff.baseRevision + 1} com as configurações da revisão {voltar.n}.

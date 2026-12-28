@@ -283,16 +283,13 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
             className="btn"
             onClick={async () => {
               if (!confirm("Descartar o rascunho? O servidor não muda.")) return;
-              setInfo("");
-              let msg = "";
               try {
                 await r.discard();
+                setInfo("Rascunho descartado.");
               } catch (err) {
-                msg = err instanceof Error ? err.message : "Não foi possível descartar.";
+                avisar(err instanceof Error ? err.message : "Não foi possível descartar.");
               }
               await ler();
-              if (msg) avisar(msg);
-              else setInfo("Rascunho descartado.");
             }}
           >
             Descartar
@@ -347,10 +344,9 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
           versions={versions}
           onSave={async (body) => {
             await r.save(body);
-            setInfo("");
+            setInfo("Rascunho salvo.");
             avisar("");
             await ler();
-            setInfo("Rascunho salvo.");
           }}
         />
       </fieldset>
@@ -366,8 +362,6 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
         }}
         onConfirm={async (confirmDowngrade, note) => {
           const previa = nova ?? draft;
-          setInfo("");
-          let publicado: string;
           try {
             const p = await r.publish({
               baseRevision: previa.baseRevision,
@@ -375,10 +369,10 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
               confirmDowngrade,
               note: note || undefined,
             });
-            publicado = `Publicado como revisão ${p.revision.number}. ${APLICADO[p.applied]}`;
+            setInfo(`Publicado como revisão ${p.revision.number}. ${APLICADO[p.applied]}`);
+            avisar("");
+            setAberto(false);
           } catch (err) {
-            // O topo mostra na hora o estado depois do reinício, sem esperar a próxima leitura.
-            await ler(atualizar());
             // O efeito mudou e a API mandou a prévia de agora: a janela mostra esta e pede de novo.
             const agora = previaNova(err);
             if (agora) {
@@ -396,13 +390,10 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
             if (!(err instanceof ApiError && err.code === "revisao_nao_aplicada")) throw err;
             avisar(err.message, true);
             setAberto(false);
-            return;
+          } finally {
+            // O topo mostra na hora o estado depois do reinício, sem esperar a próxima leitura.
+            await ler(atualizar());
           }
-          // A mensagem só aparece com o rascunho novo; até lá, o aviso velho e o Publicar somem.
-          setAberto(false);
-          await ler(atualizar());
-          avisar("");
-          setInfo(publicado);
         }}
       >
         <p>O servidor passa a usar estas configurações, e o painel guarda uma revisão nova no histórico.</p>
