@@ -249,6 +249,7 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
     setLeitura("lendo");
     const [ok] = await Promise.all([reload(), ...junto]);
     setLeitura(ok ? "ok" : "falhou");
+    return ok;
   }
   if (error && !data) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!data) return <span className="skeleton" aria-busy="true" />;
@@ -372,6 +373,7 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
           const previa = nova ?? draft;
           // Publicar usa o rascunho: o "Rascunho salvo." de antes deixa de valer, dê certo ou não.
           setInfo("");
+          let lido = false;
           try {
             const p = await r.publish({
               baseRevision: previa.baseRevision,
@@ -393,16 +395,22 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
             }
             setNova(undefined);
             // A prévia mudou (outra gravação ou outra revisão): a janela fica aberta com a nova.
-            if (err instanceof ApiError && DESATUALIZADA.has(err.code))
+            // Sem a leitura nova, não há prévia nova para conferir: a mensagem não promete uma.
+            if (err instanceof ApiError && DESATUALIZADA.has(err.code)) {
+              lido = true;
+              const ok = await ler(atualizar());
               throw new Error(
-                "O rascunho mudou depois que você abriu esta janela. Confira a prévia nova e publique de novo.",
+                ok
+                  ? "O rascunho mudou depois que você abriu esta janela. Confira a prévia nova e publique de novo."
+                  : "O rascunho mudou depois que você abriu esta janela. Nada foi publicado.",
               );
+            }
             if (!(err instanceof ApiError && err.code === "revisao_nao_aplicada")) throw err;
             avisar(err.message, true);
             setAberto(false);
           } finally {
             // O topo mostra na hora o estado depois do reinício, sem esperar a próxima leitura.
-            await ler(atualizar());
+            if (!lido) await ler(atualizar());
           }
         }}
       >
