@@ -67,6 +67,23 @@ test("leitura lenta • a lista de servidores com a resposta levando 5,6 s (lê 
   await expect(page.getByTestId("servidor")).toHaveCount(1, { timeout: 15_000 });
 });
 
+test("leitura lenta • a lista de servidores com a resposta falhando depois de 5,6 s mostra o erro, sem as barras de carregando", async ({
+  page,
+}) => {
+  await abrir(page);
+  await page.route("**/api/v1/servers", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await esperar(5_600);
+    await route.fulfill(falha).catch(() => undefined);
+  });
+  await page.goto("/servidores");
+  await expect(page.getByRole("alert").filter({ hasText: "A leitura falhou." })).toBeVisible({
+    timeout: 15_000,
+  });
+  // Cada resposta chega com a leitura seguinte já começada: a que terminou tira o carregando mesmo assim.
+  await expect(page.getByRole("status", { name: "Carregando" })).toHaveCount(0);
+});
+
 const rev = (number: number) => ({
   number,
   author: "dono",
