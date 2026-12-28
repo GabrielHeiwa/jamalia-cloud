@@ -2,7 +2,7 @@
 
 import { CircleAlert, CircleCheck, FilePen, Plus, X } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import { ApiError, api, type MinecraftVersion } from "@/lib/api";
 import { type Draft, type DraftInput, ehSenha, type Preview, previaNova, revisoes } from "@/lib/api/revisoes";
@@ -245,10 +245,13 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
   // certo: nada de aviso, Publicar ou formulário que dependa dele.
   const [leitura, setLeitura] = useState<"ok" | "lendo" | "falhou">("ok");
   const velha = leitura !== "ok";
+  // Só a leitura mais nova decide se o rascunho na tela vale.
+  const vezLeitura = useRef(0);
   async function ler(...junto: Promise<unknown>[]) {
+    const minha = ++vezLeitura.current;
     setLeitura("lendo");
     const [ok] = await Promise.all([reload(), ...junto]);
-    setLeitura(ok ? "ok" : "falhou");
+    if (minha === vezLeitura.current) setLeitura(ok ? "ok" : "falhou");
   }
   if (error && !data) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!data) return <span className="skeleton" aria-busy="true" />;
@@ -356,12 +359,22 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
         comparison={nova ?? draft}
         confirmLabel="Publicar"
         withNote
+        // Com o rascunho velho, a prévia da janela pode não valer mais: Publicar espera a leitura nova.
+        travado={
+          leitura === "lendo"
+            ? "Lendo o rascunho de novo. Publicar volta quando a leitura terminar."
+            : leitura === "falhou"
+              ? "A leitura do rascunho de agora falhou, então esta prévia pode estar velha. Cancele e use Atualizar antes de publicar."
+              : undefined
+        }
         onClose={() => {
           setAberto(false);
           setNova(undefined);
         }}
         onConfirm={async (confirmDowngrade, note) => {
           const previa = nova ?? draft;
+          // Publicar usa o rascunho: o "Rascunho salvo." de antes deixa de valer, dê certo ou não.
+          setInfo("");
           try {
             const p = await r.publish({
               baseRevision: previa.baseRevision,

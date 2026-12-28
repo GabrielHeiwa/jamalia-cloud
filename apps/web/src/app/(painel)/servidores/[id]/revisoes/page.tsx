@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleAlert, CircleCheck, RotateCw } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import type { ServerState } from "@/lib/api";
 import { ApiError } from "@/lib/api";
@@ -72,6 +72,9 @@ function Revisoes({
   // aviso, selo "No servidor" ou botão que dependa dela.
   const [lista, setLista] = useState<"ok" | "lendo" | "falhou">("ok");
   const velha = lista !== "ok";
+  // Cada ação e cada leitura ganham um número: só a mais nova muda a mensagem e o estado da lista.
+  const vezAcao = useRef(0);
+  const vezLeitura = useRef(0);
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!dados) return <span className="skeleton" aria-busy="true" />;
   const { currentRevision: atual, appliedRevision, revisions, configs } = dados;
@@ -84,6 +87,7 @@ function Revisoes({
   }
 
   async function acao(job: () => Promise<string>) {
+    const minha = ++vezAcao.current;
     setInfo("");
     setFalha("");
     let texto = "";
@@ -96,15 +100,17 @@ function Revisoes({
     // Voltar e aplicar podem reiniciar o servidor: o topo mostra o estado de agora. A mensagem só
     // aparece com a lista nova, para a tela não mostrar o sucesso junto com o aviso de pendência.
     await ler();
+    if (minha !== vezAcao.current) return;
     setInfo(texto);
     setFalha(erro);
   }
 
   /** Lê a lista e o topo de novo. Se a leitura falha, a tela só oferece ler de novo, sem repetir nada. */
   async function ler() {
+    const minha = ++vezLeitura.current;
     setLista("lendo");
     const [ok] = await Promise.all([reload(), atualizar()]);
-    setLista(ok ? "ok" : "falhou");
+    if (minha === vezLeitura.current) setLista(ok ? "ok" : "falhou");
   }
 
   /** O botão do aviso fica travado enquanto o pedido corre: um clique duplo manda um pedido só. */

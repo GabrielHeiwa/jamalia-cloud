@@ -83,6 +83,8 @@ type Props = {
   children: ReactNode;
   confirmLabel: string;
   withNote?: boolean;
+  /** Quando há texto, a prévia pode estar velha: o botão de confirmar fica desativado e o texto explica. */
+  travado?: string;
   onClose: () => void;
   onConfirm: (confirmDowngrade: boolean, note: string) => Promise<void>;
 };
@@ -95,6 +97,7 @@ export function ConfirmarMudancas({
   children,
   confirmLabel,
   withNote,
+  travado,
   ...on
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -189,6 +192,12 @@ export function ConfirmarMudancas({
             </span>
           </p>
         )}
+        {travado && !sending && (
+          <p className="notice" role="status">
+            <CircleAlert />
+            {travado}
+          </p>
+        )}
         {error && (
           <p className="notice notice-error" role="alert">
             <CircleAlert />
@@ -202,7 +211,9 @@ export function ConfirmarMudancas({
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={sending || !comparison.changes.length || (comparison.downgrade && !downgrade)}
+            disabled={
+              sending || !!travado || !comparison.changes.length || (comparison.downgrade && !downgrade)
+            }
           >
             {sending ? (demora ? "Aplicando…" : "Aguarde…") : confirmLabel}
           </button>
