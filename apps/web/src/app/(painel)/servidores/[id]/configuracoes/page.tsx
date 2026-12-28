@@ -224,7 +224,7 @@ function montar(
   };
 }
 
-function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise<void> }) {
+function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise<unknown> }) {
   const r = useMemo(() => revisoes(id), [id]);
   const { data, error, reload } = useResource(
     // A lista só diz se a revisão mais nova já chegou ao servidor; sem ela, a tela segue.
@@ -241,6 +241,15 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
     setFalha(texto);
     setAplicar(naoAplicada);
   };
+  // Depois de publicar, salvar ou descartar, o rascunho na tela é o de antes até a leitura nova dar
+  // certo: nada de aviso, Publicar ou formulário que dependa dele.
+  const [leitura, setLeitura] = useState<"ok" | "lendo" | "falhou">("ok");
+  const velha = leitura !== "ok";
+  async function ler(...junto: Promise<unknown>[]) {
+    setLeitura("lendo");
+    const [ok] = await Promise.all([reload(), ...junto]);
+    setLeitura(ok ? "ok" : "falhou");
+  }
   if (error && !data) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!data) return <span className="skeleton" aria-busy="true" />;
   const [draft, versions, lista] = data;
@@ -249,7 +258,19 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
   return (
     <section className={`panel ${styles.join}`}>
       <h2>Configurações</h2>
-      {draft.saved ? (
+      {leitura === "falhou" && (
+        <div role="status" className={`notice ${css.draft}`}>
+          <CircleAlert />
+          <span>
+            Não deu para ler o rascunho depois da mudança, então a tela pode estar desatualizada. Atualizar só
+            lê de novo; não repete a mudança.
+          </span>
+          <button type="button" className="btn" onClick={() => ler()}>
+            Atualizar
+          </button>
+        </div>
+      )}
+      {velha ? null : draft.saved ? (
         <div className={`notice notice-info ${css.draft}`}>
           <FilePen />
           <span>
@@ -262,13 +283,16 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
             className="btn"
             onClick={async () => {
               if (!confirm("Descartar o rascunho? O servidor não muda.")) return;
+              setInfo("");
+              let msg = "";
               try {
                 await r.discard();
-                setInfo("Rascunho descartado.");
               } catch (err) {
-                avisar(err instanceof Error ? err.message : "Não foi possível descartar.");
+                msg = err instanceof Error ? err.message : "Não foi possível descartar.";
               }
-              await reload();
+              await ler();
+              if (msg) avisar(msg);
+              else setInfo("Rascunho descartado.");
             }}
           >
             Descartar
@@ -292,7 +316,7 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
         </p>
       )}
       {/* Logo depois da falha ao publicar, o aviso de erro abaixo já diz isso com o mesmo link. */}
-      {noServidor != null && noServidor !== draft.baseRevision && !aplicar && (
+      {noServidor != null && noServidor !== draft.baseRevision && !aplicar && !velha && (
         <p className="notice notice-error">
           <CircleAlert />
           <span>
@@ -316,17 +340,20 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
           </span>
         </p>
       )}
-      <Formulario
-        key={`${draft.baseRevision}-${draft.updatedAt}`}
-        draft={draft}
-        versions={versions}
-        onSave={async (body) => {
-          await r.save(body);
-          setInfo("Rascunho salvo.");
-          avisar("");
-          await reload();
-        }}
-      />
+      <fieldset className={css.trava} disabled={velha} aria-busy={leitura === "lendo" || undefined}>
+        <Formulario
+          key={`${draft.baseRevision}-${draft.updatedAt}`}
+          draft={draft}
+          versions={versions}
+          onSave={async (body) => {
+            await r.save(body);
+            setInfo("");
+            avisar("");
+            await ler();
+            setInfo("Rascunho salvo.");
+          }}
+        />
+      </fieldset>
       <ConfirmarMudancas
         open={aberto}
         title="Publicar o rascunho?"
@@ -339,6 +366,8 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
         }}
         onConfirm={async (confirmDowngrade, note) => {
           const previa = nova ?? draft;
+          setInfo("");
+          let publicado: string;
           try {
             const p = await r.publish({
               baseRevision: previa.baseRevision,
@@ -346,10 +375,10 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
               confirmDowngrade,
               note: note || undefined,
             });
-            setInfo(`Publicado como revisão ${p.revision.number}. ${APLICADO[p.applied]}`);
-            avisar("");
-            setAberto(false);
+            publicado = `Publicado como revisão ${p.revision.number}. ${APLICADO[p.applied]}`;
           } catch (err) {
+            // O topo mostra na hora o estado depois do reinício, sem esperar a próxima leitura.
+            await ler(atualizar());
             // O efeito mudou e a API mandou a prévia de agora: a janela mostra esta e pede de novo.
             const agora = previaNova(err);
             if (agora) {
@@ -367,10 +396,13 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
             if (!(err instanceof ApiError && err.code === "revisao_nao_aplicada")) throw err;
             avisar(err.message, true);
             setAberto(false);
-          } finally {
-            // O topo mostra na hora o estado depois do reinício, sem esperar a próxima leitura.
-            await Promise.all([reload(), atualizar()]);
+            return;
           }
+          // A mensagem só aparece com o rascunho novo; até lá, o aviso velho e o Publicar somem.
+          setAberto(false);
+          await ler(atualizar());
+          avisar("");
+          setInfo(publicado);
         }}
       >
         <p>O servidor passa a usar estas configurações, e o painel guarda uma revisão nova no histórico.</p>
