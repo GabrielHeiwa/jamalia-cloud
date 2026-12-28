@@ -94,8 +94,11 @@ const rev = (number: number) => ({
 });
 const listaVelha = { json: { currentRevision: 3, appliedRevision: 1, revisions: [rev(3), rev(2), rev(1)] } };
 
-/** Como no QA7 R1: a revisão 3 está pendente e Aplicar de novo recebe 409 com a prévia nova. */
-async function aplicarCom409(page: Page) {
+/**
+ * Como no QA7 R1: a revisão 3 está pendente e Aplicar de novo recebe 409 com a prévia nova.
+ * `vezes` diz quantos pedidos de aplicar recebem o 409 antes de a API falsa aplicar.
+ */
+async function aplicarCom409(page: Page, vezes = 1) {
   await abrir(page);
   const r = await revisoesFalsas(page, { maquinaFora: true });
   r.publicarPorFora({ cpuPercent: 125 });
@@ -105,7 +108,7 @@ async function aplicarCom409(page: Page) {
   r.publicarPorFora({ cpuPercent: 150 });
   let pedidos = 0;
   await page.route("**/revisions/apply", (route) => {
-    if (++pedidos > 1) return route.fallback();
+    if (++pedidos > vezes) return route.fallback();
     return route.fulfill({
       status: 409,
       json: {
@@ -228,4 +231,57 @@ test("leitura fora de ordem • a lista antiga que chega antes da nova não dest
   await expect(page.getByText(/^Revisão 3 aplicada\./)).toBeVisible();
   await expect(aplicar).toHaveCount(0);
   expect(pedidos()).toBe(2);
+});
+
+/**
+ * Aplicar de novo recebe 409 duas vezes. A lista lida depois do primeiro fica presa; a janela relê a
+ * lista depois do segundo, e essa leitura entra antes. A lista presa chega por último e é ignorada:
+ * quem esperava por ela (a ação) recebe o resultado da leitura que entrou.
+ */
+async function leituraIgnorada(page: Page, presa: "ok" | "falha", nova: "ok" | "falha") {
+  const { aplicar, pedidos } = await aplicarCom409(page, 2);
+  let leituras = 0;
+  let soltar = () => {};
+  const espera = new Promise<void>((ok) => {
+    soltar = ok;
+  });
+  await page.route(/\/revisions$/, async (route) => {
+    const n = ++leituras;
+    if (n === 1) {
+      await espera;
+      return presa === "falha" ? route.fulfill(falha) : route.fallback();
+    }
+    if (n === 2 && nova === "falha") return route.fulfill(falha);
+    return route.fallback();
+  });
+  const dialogo = page.getByRole("dialog");
+  try {
+    await aplicar.click();
+    const alvo = dialogo.getByRole("button", { name: "Aplicar a revisão 3" });
+    await expect(alvo).toBeEnabled();
+    await expect.poll(() => leituras).toBe(1);
+    await alvo.click();
+    await expect(dialogo.getByText(/^Algo mudou depois que você abriu esta janela/)).toBeVisible();
+    expect(leituras).toBe(2);
+  } finally {
+    soltar();
+  }
+  await page.waitForLoadState("networkidle");
+  await dialogo.getByRole("button", { name: "Cancelar" }).click();
+  await expect(dialogo).toHaveCount(0);
+  expect(pedidos()).toBe(2);
+  return aplicar;
+}
+
+test("leitura ignorada • com a leitura que entrou falhando, a lista fica como não lida", async ({ page }) => {
+  const aplicar = await leituraIgnorada(page, "ok", "falha");
+  await expect(listaFalhou(page)).toBeVisible();
+  await expect(aplicar).toHaveCount(0);
+});
+
+test("leitura ignorada • com a leitura que entrou dando certo, a lista fica em dia", async ({ page }) => {
+  const aplicar = await leituraIgnorada(page, "falha", "ok");
+  await expect(listaFalhou(page)).toHaveCount(0);
+  await expect(page.getByText("A revisão 3 foi publicada, mas ainda não chegou ao servidor.")).toBeVisible();
+  await expect(aplicar).toBeEnabled();
 });
