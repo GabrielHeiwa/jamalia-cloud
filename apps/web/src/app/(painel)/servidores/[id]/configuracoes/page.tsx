@@ -357,13 +357,12 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
         comparison={nova ?? draft}
         confirmLabel="Publicar"
         withNote
-        // Com o rascunho velho, a prévia da janela pode não valer mais: Publicar espera a leitura nova.
+        // Se a leitura depois de um 409 falha, a prévia da janela pode não valer mais: Publicar trava.
+        // Enquanto a leitura corre, o envio ainda não terminou e Publicar já está travado por ele.
         travado={
-          leitura === "lendo"
-            ? "Lendo o rascunho de novo. Publicar volta quando a leitura terminar."
-            : leitura === "falhou"
-              ? "A leitura do rascunho de agora falhou, então esta prévia pode estar velha. Cancele e use Atualizar antes de publicar."
-              : undefined
+          leitura === "falhou"
+            ? "A leitura do rascunho de agora falhou, então esta prévia pode estar velha. Cancele e use Atualizar antes de publicar."
+            : undefined
         }
         onClose={() => {
           setAberto(false);
