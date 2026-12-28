@@ -2,7 +2,7 @@
 
 import { CircleAlert, CircleCheck, FilePen, Plus, X } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import { ApiError, api, type MinecraftVersion } from "@/lib/api";
 import { type Draft, type DraftInput, ehSenha, type Preview, previaNova, revisoes } from "@/lib/api/revisoes";
@@ -245,13 +245,10 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
   // certo: nada de aviso, Publicar ou formulário que dependa dele.
   const [leitura, setLeitura] = useState<"ok" | "lendo" | "falhou">("ok");
   const velha = leitura !== "ok";
-  // Só a leitura mais nova decide se o rascunho na tela vale.
-  const vezLeitura = useRef(0);
   async function ler(...junto: Promise<unknown>[]) {
-    const minha = ++vezLeitura.current;
     setLeitura("lendo");
     const [ok] = await Promise.all([reload(), ...junto]);
-    if (minha === vezLeitura.current) setLeitura(ok ? "ok" : "falhou");
+    setLeitura(ok ? "ok" : "falhou");
   }
   if (error && !data) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!data) return <span className="skeleton" aria-busy="true" />;

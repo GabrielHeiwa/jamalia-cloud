@@ -72,9 +72,8 @@ function Revisoes({
   // aviso, selo "No servidor" ou botão que dependa dela.
   const [lista, setLista] = useState<"ok" | "lendo" | "falhou">("ok");
   const velha = lista !== "ok";
-  // Cada ação e cada leitura ganham um número: só a mais nova muda a mensagem e o estado da lista.
+  // Cada ação ganha um número: só a mais nova muda a mensagem. (A lista antiga já é ignorada pelo useResource.)
   const vezAcao = useRef(0);
-  const vezLeitura = useRef(0);
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!dados) return <span className="skeleton" aria-busy="true" />;
   const { currentRevision: atual, appliedRevision, revisions, configs } = dados;
@@ -107,10 +106,9 @@ function Revisoes({
 
   /** Lê a lista e o topo de novo. Se a leitura falha, a tela só oferece ler de novo, sem repetir nada. */
   async function ler() {
-    const minha = ++vezLeitura.current;
     setLista("lendo");
     const [ok] = await Promise.all([reload(), atualizar()]);
-    if (minha === vezLeitura.current) setLista(ok ? "ok" : "falhou");
+    setLista(ok ? "ok" : "falhou");
   }
 
   /** O botão do aviso fica travado enquanto o pedido corre: um clique duplo manda um pedido só. */
