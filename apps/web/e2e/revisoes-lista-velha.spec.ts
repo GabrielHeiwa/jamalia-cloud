@@ -153,3 +153,26 @@ test("publicar com a leitura falhando: nada do rascunho velho fica ativo", async
   await expect(page.getByText(/Não deu para ler o rascunho/)).toHaveCount(0);
   expect(publicacoes()).toBe(1);
 });
+
+test("salvar com a leitura falhando: some o aviso velho de que o servidor ainda usa a revisão 1", async ({
+  page,
+}) => {
+  await abrir(page);
+  const revisoes = await revisoesFalsas(page, { maquinaFora: true });
+  revisoes.publicarPorFora({ cpuPercent: 125 });
+  await page.getByRole("link", { name: "Configurações" }).click();
+  const antigo = page.getByText("O servidor ainda usa a revisão 1: a 2 não chegou a ele.");
+  await expect(antigo).toBeVisible();
+  revisoes.aplicarPorFora();
+  const rascunho = await segurar(page, /\/draft$/);
+  await page.getByLabel("Valor de max-players").fill("12");
+  await botao(page, "Salvar rascunho").click();
+  await rascunho.chegou();
+  await expect(antigo).toHaveCount(0);
+  rascunho.soltar(true);
+  await expect(page.getByText(/Não deu para ler o rascunho/)).toBeVisible();
+  await expect(antigo).toHaveCount(0);
+  await botao(page, "Atualizar").click();
+  await expect(page.getByText(/Há um rascunho salvo/)).toBeVisible();
+  await expect(antigo).toHaveCount(0);
+});
