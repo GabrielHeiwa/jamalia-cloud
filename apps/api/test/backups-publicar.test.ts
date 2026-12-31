@@ -81,6 +81,20 @@ describe("backup do mundo antes de publicar e de voltar (E2-04, E2-07)", () => {
     ]);
   });
 
+  it("máquina fora do ar: 502 `maquina_indisponivel` e nada criado, nem a revisão", async () => {
+    h = await prepare(PROPERTIES);
+    await save({ memoryMb: 4096 });
+    wings.down = true;
+    const r = await publish();
+    wings.down = false;
+    expect([r.statusCode, r.json().error, await current(), (await h.rows()).server.memoryMb]).toEqual([
+      502,
+      "maquina_indisponivel",
+      1,
+      2048,
+    ]);
+  });
+
   it("sem aviso do Wings no prazo: `sem_resposta`, a gravação volta e nada é criado; o aviso atrasado ainda vale", async () => {
     h = await prepare(PROPERTIES);
     wings.state = "running";
