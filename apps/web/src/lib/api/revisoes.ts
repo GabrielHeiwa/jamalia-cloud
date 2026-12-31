@@ -24,11 +24,15 @@ export interface Change {
 export interface Comparison {
   changes: Change[];
   needs: Needs;
+  /** Por que o efeito é esse, inclusive o que ficou pendente de uma publicação que falhou. */
+  reasons: string[];
   downgrade: boolean;
 }
 export interface Draft extends Comparison {
   saved: boolean;
   baseRevision: number;
+  /** Identifica a prévia: muda a cada gravação e quando outra revisão chega ao servidor. */
+  version: string;
   config: ServerConfig;
   updatedAt: string | null;
   updatedBy: string | null;
@@ -46,11 +50,25 @@ export interface DraftInput {
 /** Igual à API: chave com password, passwd, secret ou token é senha. */
 export const ehSenha = (key: string) => /password|passwd|secret|token/i.test(key);
 
+export interface RevisionSummary {
+  number: number;
+  createdAt: string;
+  author: string | null;
+  note: string | null;
+  restoredFrom: number | null;
+}
+export interface Published {
+  revision: RevisionSummary;
+  applied: "next_start" | "live" | "restarted" | "reinstalling";
+}
+
 export function revisoes(id: string) {
   const base = `/servers/${encodeURIComponent(id)}`;
   return {
     draft: () => request<Draft>(`${base}/draft`),
     save: (body: DraftInput) => request<Draft>(`${base}/draft`, { method: "PUT", body }),
     discard: () => request<void>(`${base}/draft`, { method: "DELETE" }),
+    publish: (body: { baseRevision: number; version: string; confirmDowngrade: boolean; note?: string }) =>
+      request<Published>(`${base}/draft/publish`, { method: "POST", body }),
   };
 }

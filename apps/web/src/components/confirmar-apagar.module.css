@@ -8,6 +8,17 @@
   box-shadow: 0 12px 40px oklch(0.25 0.02 262 / 0.18);
 }
 
+/* Publicar e Voltar mostram a tabela de diferenças. */
+.wide {
+  width: min(640px, calc(100% - 32px));
+}
+
+/* O efeito no servidor e, abaixo, o porquê. */
+.efeito {
+  display: grid;
+  gap: var(--space-1);
+}
+
 .dialog::backdrop {
   background: oklch(0.25 0.02 262 / 0.35);
 }

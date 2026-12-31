@@ -59,6 +59,7 @@ function comparar(a: Config, b: Config) {
     changes: [...changes, ...resto],
     needs,
     downgrade: maisAntiga(a.minecraftVersion, b.minecraftVersion),
+    reasons: [] as string[],
   };
 }
 
@@ -67,9 +68,13 @@ const publica = ({ secrets, ...config }: Config) => ({
   secretKeys: Object.keys(secrets).sort(),
   plugins: [],
 });
+const erro = (status: number, error: string, message: string) => ({ status, json: { error, message } });
 
-/** `config` muda o que a revisão 1 guarda. */
-export async function revisoesFalsas(page: Page, opcoes: { config?: Partial<Config> } = {}) {
+/** `config` muda o que a revisão 1 guarda; `motivos` entra na prévia, como a API explica o efeito. */
+export async function revisoesFalsas(
+  page: Page,
+  opcoes: { config?: Partial<Config>; motivos?: string[] } = {},
+) {
   const revs = [
     {
       number: 1,
@@ -91,7 +96,29 @@ export async function revisoesFalsas(page: Page, opcoes: { config?: Partial<Conf
     },
   ];
   let rascunho: { config: Config; updatedAt: string } | null = null;
+  // Cada mudança no rascunho troca a versão, como na API: publicar precisa mandar a que viu.
+  let edicao = 1;
   const atual = () => revs[revs.length - 1] as (typeof revs)[number];
+  const resumo = ({ config: _, ...rev }: (typeof revs)[number]) => rev;
+  function nova(config: Config, extra: { note?: string | null; restoredFrom?: number }) {
+    const antes = atual();
+    const rev = {
+      number: antes.number + 1,
+      createdAt: new Date().toISOString(),
+      author: "dono",
+      note: extra.note ?? null,
+      restoredFrom: extra.restoredFrom ?? null,
+      commit: `c${antes.number + 1}`,
+      config,
+    };
+    const { needs } = comparar(antes.config, config);
+    revs.push(rev);
+    edicao++;
+    return {
+      revision: resumo(rev),
+      applied: needs === "restart" ? "restarted" : needs === "reinstall" ? "reinstalling" : "live",
+    };
+  }
 
   await page.route("**/api/v1/catalog/minecraft-versions", (route) =>
     route.fulfill({
@@ -111,14 +138,17 @@ export async function revisoesFalsas(page: Page, opcoes: { config?: Partial<Conf
     const base = atual();
     const verRascunho = () => {
       const config = rascunho?.config ?? base.config;
+      const previa = comparar(base.config, config);
       return route.fulfill({
         json: {
-          ...comparar(base.config, config),
+          ...previa,
+          reasons: [...previa.reasons, ...(opcoes.motivos ?? [])],
           saved: !!rascunho,
           baseRevision: base.number,
           config: publica(config),
           updatedAt: rascunho?.updatedAt ?? null,
           updatedBy: rascunho ? "dono" : null,
+          version: `v${edicao}`,
         },
       });
     };
@@ -132,15 +162,37 @@ export async function revisoesFalsas(page: Page, opcoes: { config?: Partial<Conf
       const mesma = corpo.minecraftVersion === base.config.minecraftVersion;
       const config = { ...corpo, paperBuild: mesma ? base.config.paperBuild : 130, secrets };
       rascunho = { config, updatedAt: new Date().toISOString() };
+      edicao++;
       return verRascunho();
     }
     if (rota === "/draft" && metodo === "DELETE") {
       rascunho = null;
+      edicao++;
       return route.fulfill({ status: 204 });
     }
-    return route.fulfill({
-      status: 404,
-      json: { error: "nao_encontrado", message: "Rota sem resposta falsa." },
-    });
+    if (rota === "/draft/publish") {
+      if (!rascunho) return route.fulfill(erro(409, "sem_rascunho", "Não há rascunho para publicar."));
+      if (corpo.baseRevision !== base.number)
+        return route.fulfill(
+          erro(409, "revisao_desatualizada", "Outra revisão foi publicada. Revise de novo."),
+        );
+      if (corpo.version !== `v${edicao}`)
+        return route.fulfill(erro(409, "previa_desatualizada", "Algo mudou depois da prévia. Veja de novo."));
+      const config = rascunho.config;
+      rascunho = null;
+      return route.fulfill({ status: 201, json: nova(config, { note: corpo.note }) });
+    }
+    return route.fulfill(erro(404, "nao_encontrado", "Rota sem resposta falsa."));
   });
+
+  return {
+    /** Outra pessoa muda o rascunho enquanto a tela está aberta. */
+    editarPorFora(mudanca: Partial<Config>) {
+      rascunho = {
+        config: { ...(rascunho?.config ?? atual().config), ...mudanca },
+        updatedAt: new Date().toISOString(),
+      };
+      edicao++;
+    },
+  };
 }

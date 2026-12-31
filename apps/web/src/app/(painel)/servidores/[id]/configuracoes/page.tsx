@@ -3,14 +3,16 @@
 import { CircleAlert, CircleCheck, FilePen, Plus, X } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
-import { api, type MinecraftVersion } from "@/lib/api";
+import { ApiError, api, type MinecraftVersion } from "@/lib/api";
 import { type Draft, type DraftInput, ehSenha, revisoes } from "@/lib/api/revisoes";
 import { haQuanto, memoria } from "@/lib/formato";
 import { useResource } from "@/lib/use-resource";
 import { Ferramenta } from "../ferramenta";
+import { APLICADO, ConfirmarMudancas } from "../mudancas";
 import styles from "../servidor.module.css";
 import css from "./configuracoes.module.css";
 
+const DESATUALIZADA = new Set(["previa_desatualizada", "revisao_desatualizada"]);
 const MEMORIAS = [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384];
 type Linha = { id: number; key: string; value: string; guardada: boolean };
 let proximo = 0;
@@ -221,11 +223,12 @@ function montar(
   };
 }
 
-function Configuracoes({ id }: { id: string }) {
+function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise<void> }) {
   const r = useMemo(() => revisoes(id), [id]);
   const { data, error, reload } = useResource(
     useCallback(() => Promise.all([r.draft(), api.listVersions()]), [r]),
   );
+  const [aberto, setAberto] = useState(false);
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
   if (error && !data) return <ErroAoCarregar error={error} onRetry={reload} />;
@@ -259,6 +262,14 @@ function Configuracoes({ id }: { id: string }) {
           >
             Descartar
           </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!draft.changes.length}
+            onClick={() => setAberto(true)}
+          >
+            Publicar
+          </button>
         </div>
       ) : (
         <p className="muted">
@@ -289,10 +300,48 @@ function Configuracoes({ id }: { id: string }) {
           await reload();
         }}
       />
+      <ConfirmarMudancas
+        open={aberto}
+        title="Publicar o rascunho?"
+        comparison={draft}
+        confirmLabel="Publicar"
+        withNote
+        onClose={() => setAberto(false)}
+        onConfirm={async (confirmDowngrade, note) => {
+          try {
+            const p = await r.publish({
+              baseRevision: draft.baseRevision,
+              version: draft.version,
+              confirmDowngrade,
+              note: note || undefined,
+            });
+            setInfo(`Publicado como revisão ${p.revision.number}. ${APLICADO[p.applied]}`);
+            setAberto(false);
+          } catch (err) {
+            // A prévia mudou (outra gravação ou outra revisão): a janela fica aberta com a nova.
+            if (err instanceof ApiError && DESATUALIZADA.has(err.code))
+              throw new Error(
+                "O rascunho mudou depois que você abriu esta janela. Confira a prévia nova e publique de novo.",
+              );
+            if (!(err instanceof ApiError && err.code === "revisao_nao_aplicada")) throw err;
+            setFalha(err.message);
+            setAberto(false);
+          } finally {
+            // O topo mostra na hora o estado depois do reinício, sem esperar a próxima leitura.
+            await Promise.all([reload(), atualizar()]);
+          }
+        }}
+      >
+        <p>O servidor passa a usar estas configurações, e o painel guarda uma revisão nova no histórico.</p>
+      </ConfirmarMudancas>
     </section>
   );
 }
 
 export default function ConfiguracoesPage() {
-  return <Ferramenta>{(server) => <Configuracoes id={server.id} key={server.id} />}</Ferramenta>;
+  return (
+    <Ferramenta>
+      {(server, atualizar) => <Configuracoes id={server.id} atualizar={atualizar} key={server.id} />}
+    </Ferramenta>
+  );
 }
