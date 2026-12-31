@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { revisoesFalsas } from "./revisoes";
-import { abrir } from "./servidor";
+import { abrir, id } from "./servidor";
 
 // De 761 a 819 px o menu lateral fica ao lado e a tabela de Revisões alargava a página (820 px), com
 // rolagem para os lados. Agora, até 833 px, cada linha vira um bloco "rótulo: valor", como no
@@ -88,6 +88,57 @@ test("nos blocos aparecem os rótulos Data, Autor e O que mudou e em 834 px volt
           ? { cabecalho: "absolute", corte: "inset(50%)", rotulos: "Data|Autor|O que mudou", largura: w }
           : { cabecalho: "static", corte: "none", rotulos: "none|none|none", largura: w };
       await expect.poll(ler, { message: `${w} px, Ver ${aberto ? "aberto" : "fechado"}` }).toEqual(esperado);
+    }
+  }
+});
+
+// Sem autor longo na lista, nada alarga a coluna Autor: na tabela, nome curto (Painel, dono, demo) tem
+// de ficar numa linha, como antes desta mudança. Textos reais em "O que mudou", com uma volta de revisão.
+test("na tabela, de 834 a 1100 px, nome curto de autor fica numa linha, com Ver fechado e aberto", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await abrir(page);
+  const falso = await revisoesFalsas(page);
+  const mudancas = [
+    { memoryMb: 2048 },
+    { properties: { difficulty: "hard", "max-players": "30", motd: "Vale do Cedro" } },
+    { secrets: { "rcon.password": "valor-ficticio" } },
+    { memoryMb: 4096, cpuPercent: 200, diskMb: 10240 },
+  ];
+  for (let n = 2; n <= 12; n++)
+    if (n === 10) {
+      // A revisão 10 é uma volta para a 3, pedida à API falsa como o painel pede.
+      await page.evaluate(async (url) => {
+        const previa = await (await fetch(`${url}/diff`)).json();
+        const body = JSON.stringify({ ...previa, confirmDowngrade: false });
+        const headers = { "content-type": "application/json" };
+        await fetch(`${url}/restore`, { method: "POST", headers, body });
+      }, `/api/v1/servers/${id}/revisions/3`);
+    } else falso.publicarPorFora(mudancas[n % mudancas.length] ?? {}, n % 3 ? "dono" : "demo");
+  await page.getByRole("link", { name: "Revisões" }).click();
+  await expect(linha(page, 10)).toContainText("Voltou para a revisão 3");
+  const partidos = () =>
+    page.evaluate(() => ({
+      largura: document.documentElement.scrollWidth,
+      nomes: Array.from(document.querySelectorAll('tbody td[data-label="Autor"]'), (td) => {
+        const faixa = document.createRange();
+        faixa.selectNodeContents(td);
+        const caixas = Array.from(faixa.getClientRects()).filter((r) => r.width > 0);
+        const linhas = new Set(caixas.map((r) => Math.round(r.top)));
+        return `${td.textContent}:${linhas.size}`;
+      }).filter((nome) => !nome.endsWith(":1")),
+    }));
+  for (const aberto of [false, true]) {
+    if (aberto) {
+      await linha(page, 12).getByRole("button", { name: "Ver", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Revisão 12", exact: true })).toBeVisible();
+    }
+    for (const w of [834, 844, 880, 900, 960, 1024, 1100]) {
+      await page.setViewportSize({ width: w, height: 800 });
+      await expect
+        .poll(partidos, { message: `${w} px, Ver ${aberto ? "aberto" : "fechado"}` })
+        .toEqual({ largura: w, nomes: [] });
     }
   }
 });

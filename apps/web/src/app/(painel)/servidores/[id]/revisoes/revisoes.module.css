@@ -35,8 +35,10 @@
   container-type: inline-size;
 }
 
+/* Nome longo quebra, mas a coluna guarda 10 caracteres: na tabela, nome curto (dono, Painel) fica numa linha. */
 .autor {
   overflow-wrap: anywhere;
+  min-width: 10ch;
 }
 
 /* Nos blocos, só o nome quebra: o rótulo "Autor" fica inteiro. */
