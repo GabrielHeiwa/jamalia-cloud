@@ -152,7 +152,17 @@ for (const longo of [false, true])
     await page.setViewportSize({ width: 1280, height: 800 });
     await abrir(page);
     const falso = await revisoesFalsas(page);
-    const nomes = ["rodrigo", "fernanda", "guilherme", "moderadora", "marina", "jp", "dono", "demo", "rodrigo"];
+    const nomes = [
+      "rodrigo",
+      "fernanda",
+      "guilherme",
+      "moderadora",
+      "marina",
+      "jp",
+      "dono",
+      "demo",
+      "rodrigo",
+    ];
     if (longo) nomes.push(autorLongo, "fernanda");
     else nomes.push("moderadora", "guilherme");
     const mudancas = [
@@ -160,7 +170,7 @@ for (const longo of [false, true])
       { memoryMb: 4096, cpuPercent: 200, diskMb: 10240 },
       { secrets: { "rcon.password": "valor-ficticio" } },
     ];
-    nomes.forEach((nome, i) => falso.publicarPorFora(mudancas[i % mudancas.length] ?? {}, nome));
+    for (const [i, nome] of nomes.entries()) falso.publicarPorFora(mudancas[i % mudancas.length] ?? {}, nome);
     await page.getByRole("link", { name: "Revisões" }).click();
     await expect(linha(page, 12)).toContainText(nomes[10] ?? "");
     const medir = () =>
