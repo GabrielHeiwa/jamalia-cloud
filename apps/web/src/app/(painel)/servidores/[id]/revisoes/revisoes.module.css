@@ -113,3 +113,54 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* Depois de voltar: os backups da revisão de destino, um por linha, como a escolha de máquina em Criar
+   servidor. */
+.grupo {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.backups {
+  display: grid;
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.backup {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+  transition: background 150ms var(--ease);
+}
+
+.backup + .backup {
+  border-top: 1px solid var(--line);
+}
+
+.backup:hover {
+  background: var(--canvas);
+}
+
+.backup:has(input:checked) {
+  background: var(--accent-soft);
+}
+
+.backup:has(input:focus-visible) {
+  box-shadow: inset var(--focus);
+}
+
+.backup input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0; /* alinha com a primeira linha (a data), mesmo com nota longa */
+  accent-color: var(--accent);
+}

@@ -10,6 +10,8 @@ type Props = {
   name: string;
   confirmLabel: string;
   busyLabel: string;
+  /** Quando fechar sem confirmar é uma resposta ("Agora não"), não só desistir. */
+  cancelLabel?: string;
   /** Vermelho só para apagar (The Perigo Rule); o resto usa o botão principal. */
   danger?: boolean;
   /** A consequência, em uma ou duas frases. */
@@ -25,6 +27,7 @@ export function ConfirmarNome({
   name,
   confirmLabel,
   busyLabel,
+  cancelLabel = "Cancelar",
   danger,
   children,
   onClose,
@@ -79,7 +82,7 @@ export function ConfirmarNome({
         )}
         <div className={styles.actions}>
           <button type="button" className="btn" onClick={() => dialog.current?.close()}>
-            Cancelar
+            {cancelLabel}
           </button>
           <button
             type="submit"

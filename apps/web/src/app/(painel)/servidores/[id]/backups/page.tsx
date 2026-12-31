@@ -12,17 +12,7 @@ import { useResource } from "@/lib/use-resource";
 import { Ferramenta } from "../ferramenta";
 import styles from "../servidor.module.css";
 import css from "./backups.module.css";
-
-const data = (iso: string) =>
-  new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
-
-/** O diário que abre a semana conta também entre os semanais (E2-07). */
-const tipo = (b: Backup) =>
-  b.kind === "daily"
-    ? b.weekly
-      ? "Diário e semanal"
-      : "Diário"
-    : { publish: "Antes de publicar", before_revert: "Antes de voltar", manual: "Manual" }[b.kind];
+import { data, qual, tipo } from "./rotulos";
 
 const FALHA: Record<NonNullable<Backup["failure"]>, string> = {
   gravacao_nao_pausada: "O jogo não pausou a gravação do mundo a tempo.",
@@ -46,9 +36,6 @@ function Estado({ b, restaurando }: { b: Backup; restaurando: boolean }) {
     </span>
   );
 }
-
-/** "o backup de 20/12/2026, 01:05 (revisão 3)": como as janelas e os avisos chamam um backup. */
-const qual = (x: Backup) => `o backup de ${data(x.createdAt)}${x.revision ? ` (revisão ${x.revision})` : ""}`;
 
 function Backups({ server, atualizar }: { server: Server; atualizar: () => Promise<unknown> }) {
   const { id } = server;
