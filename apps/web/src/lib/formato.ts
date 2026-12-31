@@ -7,7 +7,7 @@ export function memoria(mb: number): string {
   return mb >= 1024 ? `${numero.format(mb / 1024)} GB` : `${numero.format(mb)} MB`;
 }
 
-/** Tamanho de arquivo: 512 → "512 B"; 1536 → "1,5 KB"; 1288490189 → "1,2 GB". */
+/** Tamanho de arquivo: 1023 → "1.023 B"; 1536 → "1,5 KB"; 1288490189 → "1,2 GB". */
 export function tamanho(bytes: number): string {
   const unidades = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
