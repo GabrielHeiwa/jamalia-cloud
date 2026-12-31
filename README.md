@@ -73,7 +73,7 @@ O exemplo usa a instalação padrão, `jq` e o `cookies.txt` da sessão do dono 
 
    ```bash
    DIR="$HOME/jamalia-wings"
-   mkdir -m 700 "$DIR"
+   mkdir -m 700 "$DIR" "$DIR/backups"
    sed -i -e "s#^JAMALIA_WINGS_DIR=.*#JAMALIA_WINGS_DIR=$DIR#" \
      -e "s/^JAMALIA_UID=.*/JAMALIA_UID=$(id -u)/" -e "s/^JAMALIA_GID=.*/JAMALIA_GID=$(id -g)/" \
      -e "s/^JAMALIA_DOCKER_GID=.*/JAMALIA_DOCKER_GID=$(stat -c %g /var/run/docker.sock)/" .env
@@ -103,6 +103,26 @@ O painel consulta o Wings a cada 10 segundos. A máquina fica `online` até pass
 Limites de cada servidor de jogo: a memória é a escolhida no formulário. CPU e disco não têm limite por padrão, e o servidor usa o que a máquina tiver. Para pôr um teto igual para todos, defina no `.env` `JAMALIA_GAME_CPU_PERCENT` (em % de um núcleo, 200 = 2 núcleos) e `JAMALIA_GAME_DISK_MB` (em MiB, 20480 = 20 GiB) e recrie a API com o Compose. Vale para servidores criados ou religados depois disso. Passado o limite de disco, o Wings desliga o servidor e não deixa ligar de novo. `0` volta a ser sem limite.
 
 Backups do mundo: o painel faz um por dia às 4 h, um antes de cada publicação e um antes de voltar para uma revisão. Ficam os 7 diários mais novos, 4 semanais (o primeiro diário de cada semana), 10 de publicação e 10 de antes de voltar; o manual só sai quando o dono apaga. Para mudar a hora, defina no `.env` `JAMALIA_BACKUP_DAILY_HOUR` (0 a 23) e, se precisar, o fuso em `JAMALIA_TZ` (padrão `UTC`, o mesmo do Wings; por exemplo `America/Sao_Paulo`), e recrie a API com o Compose. `JAMALIA_BACKUP_WAIT_SECONDS` (1 a 3600, padrão 600) é quanto publicar e voltar esperam a cópia terminar.
+
+Pasta dos backups: por padrão, `backups` dentro da pasta do Wings. Para guardar em outro disco (no WSL, o D: do Windows fica em `/mnt/d`), escolha uma pasta fora da pasta do Wings pela API e salve o `config.yml` novo que volta. Depois ponha a mesma pasta em `JAMALIA_BACKUP_DIR` no `.env`, mova para ela os backups que já existem e recrie o Wings. Os backups que ficarem na pasta antiga aparecem na lista, mas não restauram.
+
+```bash
+BK=/mnt/d/jamalia-backups
+mkdir -p "$BK"
+(set -eo pipefail
+ umask 077
+ jq -nc --arg dir "$BK" '{backupDir:$dir}' |
+   curl -fsS -X PUT -b cookies.txt -H 'content-type: application/json' -d @- \
+     http://localhost:8130/api/v1/machines/<id>/backup-dir |
+   jq -er '.wingsConfig // empty' > "$DIR/config.tmp"
+ mv "$DIR/config.tmp" "$DIR/config.yml")
+sed -i "s#^JAMALIA_BACKUP_DIR=.*#JAMALIA_BACKUP_DIR=$BK#" .env
+docker compose -f docker-compose.wings.yml down
+mv "$DIR"/backups/* "$BK"/ 2>/dev/null || true
+docker compose -f docker-compose.wings.yml up -d
+```
+
+Para voltar ao padrão, mande `{"backupDir":null}`, apague `JAMALIA_BACKUP_DIR` do `.env` e faça o mesmo caminho ao contrário. Enquanto um backup ou uma restauração da máquina não termina, o painel não troca a pasta.
 
 ## Desenvolvimento
 

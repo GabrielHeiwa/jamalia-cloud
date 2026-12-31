@@ -134,6 +134,8 @@ paths:
         Use o host interno do Wings desta instalação (<prefixo>-wings no Compose)
         e portas distintas para a API do Wings e o SFTP. O nome não pode ficar em
         branco nem conter caracteres de controle. A pasta deve coincidir com JAMALIA_WINGS_DIR.
+        `backupDir` é opcional e segue as regras de `PUT /machines/{machineId}/backup-dir`
+        (400 `caminho_invalido`); com ela, monte a mesma pasta em `JAMALIA_BACKUP_DIR`.
         Gera o token da máquina, que o painel guarda cifrado (AES-256-GCM com a
         `JAMALIA_SECRET_KEY`). O `config.yml` devolvido tem o token: a tela deve
         mostrar ou baixar uma vez, sem guardar. Resposta com `cache-control: no-store`.
@@ -213,7 +215,11 @@ paths:
         na lista mas não restauram (`backup_sumiu`). A API não move arquivos.
         Recusa com 409 `backup_em_andamento` enquanto um backup ou uma restauração desta
         máquina não terminou.
-      x-status: planejado
+
+        A pasta precisa ficar fora de `dataDir` e não pode conter `dataDir` (400
+        `caminho_invalido`). A barra do fim sai, e `<dataDir>/backups` fica gravada como `null`.
+        O token não muda.
+      x-status: implementado
       requestBody:
         required: true
         content:
@@ -1143,7 +1149,7 @@ components:
     Port: { type: integer, minimum: 1, maximum: 65535 }
     Machine:
       type: object
-      required: [id, name, address, status, lastSeenAt, wingsVersion, memoryTotalMb, memoryReservedMb, diskFreeMb, serverCount, wingsHost, wingsPort, sftpPort, dataDir]
+      required: [id, name, address, status, lastSeenAt, wingsVersion, memoryTotalMb, memoryReservedMb, diskFreeMb, serverCount, wingsHost, wingsPort, sftpPort, dataDir, backupDir]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -1159,7 +1165,7 @@ components:
         wingsPort: { type: integer, examples: [8140] }
         sftpPort: { type: integer, examples: [2022] }
         dataDir: { type: string, description: Pasta de dados do Wings na máquina }
-        backupDir: { type: [string, "null"], x-status: planejado, description: "Pasta de backups escolhida (E2-09); `null`: `<dataDir>/backups`" }
+        backupDir: { type: [string, "null"], description: "Pasta de backups escolhida (E2-09), sem a barra do fim; `null`: `<dataDir>/backups`" }
     BackupDir:
       type: [string, "null"]
       maxLength: 200
