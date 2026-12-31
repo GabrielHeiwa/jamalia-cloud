@@ -9,6 +9,7 @@ const links = [
   ["/jogadores", "Jogadores"],
   ["/configuracoes", "Configurações"],
   ["/revisoes", "Revisões"],
+  ["/backups", "Backups"],
 ] as const;
 
 export function Secoes({ id }: { id: string }) {
