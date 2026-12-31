@@ -227,6 +227,56 @@ function Revisoes({
           {info}
         </p>
       )}
+      {trocar && (
+        <ConfirmarNome
+          title="Restaurar também um backup?"
+          name={name}
+          confirmLabel="Restaurar o backup"
+          busyLabel="Restaurando…"
+          cancelLabel="Agora não"
+          inline
+          onClose={() => setTrocar(undefined)}
+          onConfirm={async (typed) => {
+            const x = trocar.opcoes.find((b) => b.id === escolhido);
+            if (!x) return;
+            await backups(id).restore(x.id, typed);
+            setTrocar(undefined);
+            setInfo("");
+            setRestaurando(x);
+            await atualizar();
+          }}
+        >
+          <p>
+            As configurações já são as da revisão {trocar.n}, mas o mundo continua o de agora (ele ficou
+            guardado no backup Antes de voltar). Para o mundo voltar também, escolha um backup da revisão{" "}
+            {trocar.n}: o que foi criado depois dele some, e o servidor desliga e fica desligado no fim.
+          </p>
+          <fieldset className={css.grupo}>
+            <legend className="label">Backups da revisão {trocar.n}</legend>
+            <div className={css.backups}>
+              {trocar.opcoes.map((b) => (
+                <label key={b.id} className={css.backup}>
+                  <input
+                    type="radio"
+                    name="backup"
+                    value={b.id}
+                    checked={escolhido === b.id}
+                    onChange={() => setEscolhido(b.id)}
+                  />
+                  <span className={css.mudou}>
+                    <strong>{data(b.createdAt)}</strong>
+                    <span className="muted">
+                      {tipo(b)}
+                      {b.sizeBytes != null && ` · ${tamanho(b.sizeBytes)}`}
+                      {b.note && ` · ${b.note}`}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </ConfirmarNome>
+      )}
       {restaurando && (
         <div role="status" className={`notice notice-info ${css.aviso}`}>
           <RotateCw />
@@ -438,55 +488,6 @@ function Revisoes({
             o painel guarda um backup do mundo de agora.
           </p>
         </ConfirmarMudancas>
-      )}
-      {trocar && (
-        <ConfirmarNome
-          title="Restaurar também um backup?"
-          name={name}
-          confirmLabel="Restaurar o backup"
-          busyLabel="Restaurando…"
-          cancelLabel="Agora não"
-          onClose={() => setTrocar(undefined)}
-          onConfirm={async (typed) => {
-            const x = trocar.opcoes.find((b) => b.id === escolhido);
-            if (!x) return;
-            await backups(id).restore(x.id, typed);
-            setTrocar(undefined);
-            setInfo("");
-            setRestaurando(x);
-            await atualizar();
-          }}
-        >
-          <p>
-            As configurações já são as da revisão {trocar.n}, mas o mundo continua o de agora (ele ficou
-            guardado no backup Antes de voltar). Para o mundo voltar também, escolha um backup da revisão{" "}
-            {trocar.n}: o que foi criado depois dele some, e o servidor desliga e fica desligado no fim.
-          </p>
-          <fieldset className={css.grupo}>
-            <legend className="label">Backups da revisão {trocar.n}</legend>
-            <div className={css.backups}>
-              {trocar.opcoes.map((b) => (
-                <label key={b.id} className={css.backup}>
-                  <input
-                    type="radio"
-                    name="backup"
-                    value={b.id}
-                    checked={escolhido === b.id}
-                    onChange={() => setEscolhido(b.id)}
-                  />
-                  <span className={css.mudou}>
-                    <strong>{data(b.createdAt)}</strong>
-                    <span className="muted">
-                      {tipo(b)}
-                      {b.sizeBytes != null && ` · ${tamanho(b.sizeBytes)}`}
-                      {b.note && ` · ${b.note}`}
-                    </span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        </ConfirmarNome>
       )}
     </section>
   );

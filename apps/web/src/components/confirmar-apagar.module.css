@@ -50,3 +50,12 @@
   gap: var(--space-3);
   margin-top: var(--space-2);
 }
+
+/* ConfirmarNome inline: a mesma caixa no fluxo da página, sem fundo escuro nem sombra. */
+.inline {
+  position: static;
+  width: auto;
+  max-width: 640px;
+  margin: 0;
+  box-shadow: none;
+}

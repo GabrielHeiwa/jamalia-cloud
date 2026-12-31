@@ -64,6 +64,10 @@ test("com backups da revisão, pergunta; Agora não deixa o mundo como está", a
   await expect(janela(page).getByRole("group", { name: "Backups da revisão 1" })).toContainText(
     /Antes de publicar · 1,2 GB · antes da festa.*Diário e semanal · 50 MB/,
   );
+  // A pergunta fica na página, logo abaixo do aviso da volta, e não trava o resto da tela.
+  await expect(page.getByRole("status").filter({ hasText: "Pronto: a revisão 3" })).toBeInViewport();
+  await expect(janela(page)).toBeInViewport();
+  await page.getByRole("link", { name: "Resumo" }).click({ trial: true });
   await fotos(page, "revisoes-voltar-backup");
   await janela(page).getByRole("button", { name: "Agora não" }).click();
   await expect(janela(page)).toHaveCount(0);
@@ -109,7 +113,7 @@ test("erro ao restaurar fica na janela; a volta da revisão continua feita", asy
   await expect(page.getByText("Pronto: a revisão 3 usa as configurações da revisão 1.")).toBeVisible();
 });
 
-test("muitos backups: a lista rola dentro da janela, sem rolagem lateral no celular", async ({ page }) => {
+test("muitos backups: a lista rola dentro da caixa, sem rolagem lateral no celular", async ({ page }) => {
   const nota = "antes de trocar o mapa do evento de fim de ano com a turma toda ".repeat(3).trim();
   await voltarParaA1(page, [
     backup({ kind: "manual", revision: 1, note: nota, createdAt: horas(20) }),
@@ -117,6 +121,10 @@ test("muitos backups: a lista rola dentro da janela, sem rolagem lateral no celu
   ]);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(janela(page).getByRole("radio")).toHaveCount(8);
+  // Os 8 rolam dentro da lista: a caixa não cresce com eles e o nome fica logo abaixo.
+  const lista = janela(page).getByRole("group", { name: "Backups da revisão 1" }).locator("div").first();
+  expect(await lista.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  await nome(page).scrollIntoViewIfNeeded();
   await expect(nome(page)).toBeInViewport();
   const largura = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(largura).toBeLessThanOrEqual(390);
