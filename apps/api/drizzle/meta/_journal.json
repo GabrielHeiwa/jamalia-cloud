@@ -29,6 +29,20 @@
       "when": 1798323803093,
       "tag": "0003_revisoes",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798325004498,
+      "tag": "0004_troca-do-jar",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798343638152,
+      "tag": "0005_versao-do-rascunho",
+      "breakpoints": true
     }
   ]
 }
