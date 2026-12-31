@@ -10,10 +10,11 @@ const titulo = (page: Page, n: number) => page.getByRole("heading", { name: `Rev
 const ver = (page: Page, n: number) => linha(page, n).getByRole("button", { name: "Ver", exact: true });
 
 /** Revisões 1 a 40: a 40 fica no topo da lista e a 1 no fim. */
-async function abrirComMuitas(page: Page) {
+async function abrirComMuitas(page: Page, properties?: Record<string, string>) {
   await abrir(page);
   const falso = await revisoesFalsas(page);
-  for (let n = 2; n <= 40; n++) falso.publicarPorFora({ memoryMb: 1024 + n });
+  for (let n = 2; n <= 40; n++)
+    falso.publicarPorFora({ memoryMb: 1024 + n, ...(properties && { properties }) });
   await page.getByRole("link", { name: "Revisões" }).click();
   await expect(linha(page, 1)).toContainText("Estado do servidor ao ativar as revisões");
 }
@@ -24,10 +25,37 @@ const linhaDeCima = (page: Page, n: number) =>
     (el) => el.closest("tr")?.previousElementSibling?.querySelector("strong")?.textContent ?? "",
   );
 
+/** Deixa a linha encostada no fim da tela: sem rolar, a configuração abriria inteira abaixo dela. */
+async function naBeiraDeBaixo(page: Page, n: number) {
+  await linha(page, n).evaluate((tr) =>
+    window.scrollBy({ top: tr.getBoundingClientRect().bottom - window.innerHeight + 2, behavior: "instant" }),
+  );
+  await expect(ver(page, n)).toBeInViewport({ ratio: 1 });
+}
+
+/** O título inteiro na tela e fora de baixo da barra do topo, que fica presa em cima. */
+async function tituloAVista(page: Page, n: number) {
+  await expect(titulo(page, n)).toBeVisible();
+  // A rolagem é suave: mede só depois que ela para, senão pega o título no meio do caminho.
+  await expect
+    .poll(async () => {
+      const antes = await page.evaluate(() => window.scrollY);
+      await page.waitForTimeout(200);
+      return antes === (await page.evaluate(() => window.scrollY));
+    })
+    .toBe(true);
+  await expect(titulo(page, n)).toBeInViewport({ ratio: 1 });
+  const barra = await page.getByRole("banner").boundingBox();
+  const caixa = await titulo(page, n).boundingBox();
+  expect(caixa?.y ?? 0).toBeGreaterThanOrEqual((barra?.y ?? 0) + (barra?.height ?? 0));
+}
+
 test("Ver abre a configuração logo abaixo da linha, sem sair da tela, e Fechar esconde", async ({ page }) => {
   await abrirComMuitas(page);
+  await naBeiraDeBaixo(page, 30);
   await ver(page, 30).click();
-  await expect(titulo(page, 30)).toBeInViewport();
+  await tituloAVista(page, 30);
+  await expect(page.getByRole("button", { name: "Voltar para esta" })).toBeInViewport({ ratio: 1 });
   expect(await linhaDeCima(page, 30)).toBe("Revisão 30");
   await expect(
     page
@@ -53,9 +81,14 @@ test("Ver abre a configuração logo abaixo da linha, sem sair da tela, e Fechar
 
 test("no celular a configuração também abre embaixo da linha e cabe na largura", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await abrirComMuitas(page);
+  // Com 30 chaves (um server.properties de verdade tem mais), a configuração fica mais alta que a tela.
+  await abrirComMuitas(
+    page,
+    Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`chave-${i + 1}`, `${i}`])),
+  );
+  await naBeiraDeBaixo(page, 20);
   await ver(page, 20).click();
-  await expect(titulo(page, 20)).toBeInViewport();
+  await tituloAVista(page, 20);
   expect(await linhaDeCima(page, 20)).toBe("Revisão 20");
   await expect(page.getByRole("button", { name: "Voltar para esta" })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
