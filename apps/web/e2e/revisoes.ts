@@ -70,11 +70,15 @@ const publica = ({ secrets, ...config }: Config) => ({
 });
 const erro = (status: number, error: string, message: string) => ({ status, json: { error, message } });
 
-/** `config` muda o que a revisão 1 guarda; `motivos` entra na prévia, como a API explica o efeito. */
+/**
+ * `config` muda o que a revisão 1 guarda; `motivos` entra na prévia, como a API explica o efeito.
+ * Com `maquinaFora`, a revisão nova é criada mas não chega ao servidor, até alguém aplicar de novo.
+ */
 export async function revisoesFalsas(
   page: Page,
-  opcoes: { config?: Partial<Config>; motivos?: string[] } = {},
+  opcoes: { config?: Partial<Config>; motivos?: string[]; maquinaFora?: boolean } = {},
 ) {
+  let maquinaFora = !!opcoes.maquinaFora;
   const revs = [
     {
       number: 1,
@@ -96,6 +100,7 @@ export async function revisoesFalsas(
     },
   ];
   let rascunho: { config: Config; updatedAt: string } | null = null;
+  let aplicada = 1;
   // Cada mudança no rascunho troca a versão, como na API: publicar precisa mandar a que viu.
   let edicao = 1;
   const atual = () => revs[revs.length - 1] as (typeof revs)[number];
@@ -114,6 +119,8 @@ export async function revisoesFalsas(
     const { needs } = comparar(antes.config, config);
     revs.push(rev);
     edicao++;
+    if (maquinaFora) return null;
+    aplicada = rev.number;
     return {
       revision: resumo(rev),
       applied: needs === "restart" ? "restarted" : needs === "reinstall" ? "reinstalling" : "live",
@@ -136,6 +143,16 @@ export async function revisoesFalsas(
     const metodo = req.method();
     const corpo = metodo === "GET" || metodo === "DELETE" ? {} : (req.postDataJSON() ?? {});
     const base = atual();
+    const responder = (publicada: object | null) =>
+      route.fulfill(
+        publicada
+          ? { status: 201, json: publicada }
+          : erro(
+              502,
+              "revisao_nao_aplicada",
+              "A revisão foi criada, mas a máquina não respondeu. Tente aplicar de novo.",
+            ),
+      );
     const verRascunho = () => {
       const config = rascunho?.config ?? base.config;
       const previa = comparar(base.config, config);
@@ -180,9 +197,32 @@ export async function revisoesFalsas(
         return route.fulfill(erro(409, "previa_desatualizada", "Algo mudou depois da prévia. Veja de novo."));
       const config = rascunho.config;
       rascunho = null;
-      return route.fulfill({ status: 201, json: nova(config, { note: corpo.note }) });
+      return responder(nova(config, { note: corpo.note }));
     }
-    return route.fulfill(erro(404, "nao_encontrado", "Rota sem resposta falsa."));
+    if (rota === "/revisions" && metodo === "GET") {
+      const revisions = [...revs].reverse().map(resumo);
+      return route.fulfill({ json: { currentRevision: base.number, appliedRevision: aplicada, revisions } });
+    }
+    if (rota === "/revisions/apply") {
+      maquinaFora = false;
+      aplicada = base.number;
+      return route.fulfill({ json: { revision: resumo(base), applied: "restarted" } });
+    }
+    const [, numero, acao] = /^\/revisions\/(\d+)(?:\/(\w+))?$/.exec(rota) ?? [];
+    const alvo = revs.find((rev) => rev.number === Number(numero));
+    if (!alvo) return route.fulfill(erro(404, "nao_encontrado", "Revisão não encontrada."));
+    if (!acao) return route.fulfill({ json: { ...resumo(alvo), config: publica(alvo.config) } });
+    // Como na API, a prévia de voltar muda com a revisão atual e com a que está no servidor.
+    const versao = `voltar-${alvo.number}-${base.number}-${aplicada}`;
+    if (acao === "diff")
+      return route.fulfill({ json: { ...comparar(base.config, alvo.config), version: versao } });
+    if (corpo.baseRevision !== base.number)
+      return route.fulfill(
+        erro(409, "revisao_desatualizada", "Outra revisão foi publicada. Revise de novo."),
+      );
+    if (corpo.version !== versao)
+      return route.fulfill(erro(409, "previa_desatualizada", "Algo mudou depois da prévia. Veja de novo."));
+    return responder(nova({ ...alvo.config }, { restoredFrom: alvo.number }));
   });
 
   return {
@@ -192,6 +232,12 @@ export async function revisoesFalsas(
         config: { ...(rascunho?.config ?? atual().config), ...mudanca },
         updatedAt: new Date().toISOString(),
       };
+      edicao++;
+    },
+    /** Outra pessoa aplica de novo a revisão mais nova, que não tinha chegado ao servidor. */
+    aplicarPorFora() {
+      maquinaFora = false;
+      aplicada = atual().number;
       edicao++;
     },
   };

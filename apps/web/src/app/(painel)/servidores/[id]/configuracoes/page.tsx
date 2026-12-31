@@ -1,6 +1,7 @@
 "use client";
 
 import { CircleAlert, CircleCheck, FilePen, Plus, X } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import { ApiError, api, type MinecraftVersion } from "@/lib/api";
@@ -226,14 +227,22 @@ function montar(
 function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise<void> }) {
   const r = useMemo(() => revisoes(id), [id]);
   const { data, error, reload } = useResource(
-    useCallback(() => Promise.all([r.draft(), api.listVersions()]), [r]),
+    // A lista só diz se a revisão mais nova já chegou ao servidor; sem ela, a tela segue.
+    useCallback(() => Promise.all([r.draft(), api.listVersions(), r.list().catch(() => null)]), [r]),
   );
   const [aberto, setAberto] = useState(false);
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
+  // A revisão foi publicada, mas não chegou ao servidor: o caminho é aplicar de novo em Revisões.
+  const [aplicar, setAplicar] = useState(false);
+  const avisar = (texto: string, naoAplicada = false) => {
+    setFalha(texto);
+    setAplicar(naoAplicada);
+  };
   if (error && !data) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!data) return <span className="skeleton" aria-busy="true" />;
-  const [draft, versions] = data;
+  const [draft, versions, lista] = data;
+  const noServidor = lista?.appliedRevision;
 
   return (
     <section className={`panel ${styles.join}`}>
@@ -255,7 +264,7 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
                 await r.discard();
                 setInfo("Rascunho descartado.");
               } catch (err) {
-                setFalha(err instanceof Error ? err.message : "Não foi possível descartar.");
+                avisar(err instanceof Error ? err.message : "Não foi possível descartar.");
               }
               await reload();
             }}
@@ -277,6 +286,16 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
           servidor só muda quando você publica.
         </p>
       )}
+      {/* Logo depois da falha ao publicar, o aviso de erro abaixo já diz isso com o mesmo link. */}
+      {noServidor != null && noServidor !== draft.baseRevision && !aplicar && (
+        <p className="notice notice-error">
+          <CircleAlert />
+          <span>
+            O servidor ainda usa a revisão {noServidor}: a {draft.baseRevision} não chegou a ele.{" "}
+            <Link href={`/servidores/${id}/revisoes`}>Abrir Revisões para aplicar de novo</Link>
+          </span>
+        </p>
+      )}
       {info && (
         <p role="status" className="notice notice-info">
           <CircleCheck />
@@ -286,7 +305,10 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
       {falha && (
         <p role="alert" className="notice notice-error">
           <CircleAlert />
-          {falha}
+          <span>
+            {falha}{" "}
+            {aplicar && <Link href={`/servidores/${id}/revisoes`}>Abrir Revisões para aplicar de novo</Link>}
+          </span>
         </p>
       )}
       <Formulario
@@ -296,7 +318,7 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
         onSave={async (body) => {
           await r.save(body);
           setInfo("Rascunho salvo.");
-          setFalha("");
+          avisar("");
           await reload();
         }}
       />
@@ -316,6 +338,7 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
               note: note || undefined,
             });
             setInfo(`Publicado como revisão ${p.revision.number}. ${APLICADO[p.applied]}`);
+            avisar("");
             setAberto(false);
           } catch (err) {
             // A prévia mudou (outra gravação ou outra revisão): a janela fica aberta com a nova.
@@ -324,7 +347,7 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
                 "O rascunho mudou depois que você abriu esta janela. Confira a prévia nova e publique de novo.",
               );
             if (!(err instanceof ApiError && err.code === "revisao_nao_aplicada")) throw err;
-            setFalha(err.message);
+            avisar(err.message, true);
             setAberto(false);
           } finally {
             // O topo mostra na hora o estado depois do reinício, sem esperar a próxima leitura.
