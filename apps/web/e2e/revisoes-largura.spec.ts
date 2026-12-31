@@ -47,3 +47,47 @@ for (const [w, data] of [
       await expect(linha(page, n).getByRole("button", { name: "Fechar" })).toBeInViewport({ ratio: 1 });
     }
   });
+
+// Nos blocos o cabeçalho da tabela sai da tela (fica só para leitor de tela) e cada valor mostra o
+// próprio rótulo. A partir de 834 px volta o cabeçalho e os rótulos somem. Confere o texto dos rótulos,
+// não só a largura: sem ele, Data, Autor e O que mudou ficariam sem nome nos blocos.
+test("nos blocos aparecem os rótulos Data, Autor e O que mudou e em 834 px volta o cabeçalho, com Ver fechado e aberto", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await abrir(page);
+  const falso = await revisoesFalsas(page);
+  for (let n = 2; n <= 12; n++)
+    falso.publicarPorFora({ memoryMb: 1024 + n }, n === 12 ? autorLongo : undefined);
+  await page.getByRole("link", { name: "Revisões" }).click();
+  await expect(linha(page, 12)).toContainText(autorLongo);
+  const ler = () =>
+    linha(page, 12).evaluate((tr) => {
+      const thead = tr.closest("table")?.querySelector("thead");
+      if (!thead) return null;
+      const cabecalho = getComputedStyle(thead);
+      const rotulos = Array.from(tr.querySelectorAll("[data-label]"), (td) =>
+        getComputedStyle(td, "::before").content.replaceAll('"', ""),
+      );
+      return {
+        cabecalho: cabecalho.position,
+        corte: cabecalho.clipPath,
+        rotulos: rotulos.join("|"),
+        largura: document.documentElement.scrollWidth,
+      };
+    });
+  for (const aberto of [false, true]) {
+    if (aberto) {
+      await linha(page, 12).getByRole("button", { name: "Ver", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Revisão 12", exact: true })).toBeVisible();
+    }
+    for (const w of [320, 390, 760, 761, 790, 800, 819, 820, 832, 833, 834, 835, 844, 900, 1024, 1280]) {
+      await page.setViewportSize({ width: w, height: 800 });
+      const esperado =
+        w < 834
+          ? { cabecalho: "absolute", corte: "inset(50%)", rotulos: "Data|Autor|O que mudou", largura: w }
+          : { cabecalho: "static", corte: "none", rotulos: "none|none|none", largura: w };
+      await expect.poll(ler, { message: `${w} px, Ver ${aberto ? "aberto" : "fechado"}` }).toEqual(esperado);
+    }
+  }
+});
