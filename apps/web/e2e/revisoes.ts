@@ -1,0 +1,146 @@
+import type { Page } from "@playwright/test";
+import { id } from "./servidor";
+
+// Rascunho e revisões com respostas falsas no formato de docs/api/openapi.yaml (apps/api/src/routes/drafts.ts,
+// revisions.ts e publish.ts). A API de verdade é testada no apps/api; aqui é a tela.
+type Config = {
+  minecraftVersion: string;
+  paperBuild: number;
+  memoryMb: number;
+  cpuPercent: number | null;
+  diskMb: number | null;
+  properties: Record<string, string>;
+  secrets: Record<string, string>;
+};
+const PESO = { nothing: 0, live: 1, restart: 2, reinstall: 3 } as const;
+type Needs = keyof typeof PESO;
+const AJUSTES = [
+  ["minecraftVersion", "reinstall"],
+  ["paperBuild", "reinstall"],
+  ["memoryMb", "restart"],
+  ["cpuPercent", "live"],
+  ["diskMb", "live"],
+] as const;
+
+const versao = (v: string) => v.split(".").map(Number);
+const maisAntiga = (a: string, b: string) => {
+  const [x, y] = [versao(a), versao(b)];
+  const i = x.findIndex((n, k) => n !== (y[k] ?? 0));
+  return i >= 0 && (x[i] ?? 0) > (y[i] ?? 0);
+};
+
+function diferencas(antes: Record<string, string>, depois: Record<string, string>, kind: string) {
+  return [...new Set([...Object.keys(antes), ...Object.keys(depois)])].sort().flatMap((key) => {
+    const [from, to] = [antes[key], depois[key]];
+    if (from === to) return [];
+    const change = from === undefined ? "added" : to === undefined ? "removed" : "changed";
+    return [kind === "secret" ? { kind, key, change } : { kind, key, change, from, to }];
+  });
+}
+
+/** Mesma regra da API: senhas só pelo nome, e o servidor faz o mais pesado que alguma mudança pede. */
+function comparar(a: Config, b: Config) {
+  let needs = "nothing" as Needs;
+  const pedir = (n: Needs) => {
+    if (PESO[n] > PESO[needs]) needs = n;
+  };
+  const changes: object[] = [];
+  for (const [key, pede] of AJUSTES) {
+    if (a[key] === b[key]) continue;
+    changes.push({ kind: "setting", key, change: "changed", from: a[key], to: b[key] });
+    pedir(pede);
+  }
+  const resto = [
+    ...diferencas(a.properties, b.properties, "property"),
+    ...diferencas(a.secrets, b.secrets, "secret"),
+  ];
+  if (resto.length) pedir("restart");
+  return {
+    changes: [...changes, ...resto],
+    needs,
+    downgrade: maisAntiga(a.minecraftVersion, b.minecraftVersion),
+  };
+}
+
+const publica = ({ secrets, ...config }: Config) => ({
+  ...config,
+  secretKeys: Object.keys(secrets).sort(),
+  plugins: [],
+});
+
+/** `config` muda o que a revisão 1 guarda. */
+export async function revisoesFalsas(page: Page, opcoes: { config?: Partial<Config> } = {}) {
+  const revs = [
+    {
+      number: 1,
+      createdAt: "2026-12-20T12:00:00.000Z",
+      author: null as string | null,
+      note: "Estado do servidor ao ativar as revisões" as string | null,
+      restoredFrom: null as number | null,
+      commit: "c1",
+      config: {
+        minecraftVersion: "1.21.4",
+        paperBuild: 232,
+        memoryMb: 4096,
+        cpuPercent: null,
+        diskMb: null,
+        properties: { difficulty: "normal", "max-players": "20", motd: "Vale do Cedro" },
+        secrets: { "rcon.password": "senha-antiga-do-rcon" },
+        ...opcoes.config,
+      } as Config,
+    },
+  ];
+  let rascunho: { config: Config; updatedAt: string } | null = null;
+  const atual = () => revs[revs.length - 1] as (typeof revs)[number];
+
+  await page.route("**/api/v1/catalog/minecraft-versions", (route) =>
+    route.fulfill({
+      json: {
+        versions: [
+          { version: "1.21.4", javaVersion: 21 },
+          { version: "1.21.1", javaVersion: 21 },
+        ],
+      },
+    }),
+  );
+  await page.route(new RegExp(`/api/v1/servers/${id}/(draft|revisions)`), async (route) => {
+    const req = route.request();
+    const rota = new URL(req.url()).pathname.split(`/servers/${id}`)[1] ?? "";
+    const metodo = req.method();
+    const corpo = metodo === "GET" || metodo === "DELETE" ? {} : (req.postDataJSON() ?? {});
+    const base = atual();
+    const verRascunho = () => {
+      const config = rascunho?.config ?? base.config;
+      return route.fulfill({
+        json: {
+          ...comparar(base.config, config),
+          saved: !!rascunho,
+          baseRevision: base.number,
+          config: publica(config),
+          updatedAt: rascunho?.updatedAt ?? null,
+          updatedBy: rascunho ? "dono" : null,
+        },
+      });
+    };
+    if (rota === "/draft" && metodo === "GET") return verRascunho();
+    if (rota === "/draft" && metodo === "PUT") {
+      const secrets = { ...(rascunho?.config ?? base.config).secrets };
+      for (const [key, value] of Object.entries(corpo.secrets ?? {})) {
+        if (value === null) delete secrets[key];
+        else secrets[key] = value as string;
+      }
+      const mesma = corpo.minecraftVersion === base.config.minecraftVersion;
+      const config = { ...corpo, paperBuild: mesma ? base.config.paperBuild : 130, secrets };
+      rascunho = { config, updatedAt: new Date().toISOString() };
+      return verRascunho();
+    }
+    if (rota === "/draft" && metodo === "DELETE") {
+      rascunho = null;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({
+      status: 404,
+      json: { error: "nao_encontrado", message: "Rota sem resposta falsa." },
+    });
+  });
+}
