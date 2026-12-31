@@ -1,0 +1,151 @@
+// Apoio dos testes de revisões: Wings de mentira, dono logado e um servidor pronto.
+// ATENÇÃO: prepare() apaga o banco de DATABASE_URL; só aceita o descartável do ci-local (local, _test).
+import { randomBytes } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { eq, sql } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import { afterAll } from "vitest";
+import { buildApp } from "../src/app.js";
+import { SESSION_COOKIE } from "../src/auth/sessions.js";
+import { type Config, loadConfig } from "../src/config.js";
+import { createDb, runMigrations } from "../src/db/client.js";
+import { machines, servers, users } from "../src/db/schema.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) throw new Error("Defina DATABASE_URL (use scripts/ci-local.sh)");
+const disposable = /^postgres(ql)?:\/\/[^@/]*@(127\.0\.0\.1|localhost)(:\d+)?\/\w+_test$/;
+if (!disposable.test(databaseUrl)) throw new Error("Estes testes apagam o banco: use o do ci-local");
+export const { db, pool } = createDb(databaseUrl);
+
+const temps: string[] = [];
+afterAll(() => Promise.all(temps.map((dir) => rm(dir, { recursive: true, force: true }))));
+async function tempDir() {
+  const dir = await mkdtemp(join(tmpdir(), "revisoes-"));
+  temps.push(dir);
+  return dir;
+}
+
+/** Estado do Wings de mentira: a pasta do servidor na memória, o estado e cada pedido. */
+export const wings = {
+  disk: new Map<string, string>(),
+  state: "offline",
+  calls: [] as string[],
+  down: false,
+};
+
+let token = "";
+const wingsServer = createServer((request, response) => {
+  let body = "";
+  request.on("data", (chunk) => {
+    body += chunk;
+  });
+  request.on("end", () => {
+    if (wings.down) return response.writeHead(503).end();
+    if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(403).end();
+    const url = new URL(request.url ?? "", "http://wings");
+    const path = url.pathname.replace(/^\/api\/servers\/[0-9a-f-]+/, "");
+    const file = (url.searchParams.get("file") ?? "").replace(/^\/+/, "");
+    wings.calls.push(`${request.method} ${path}${file ? ` ${file}` : ""}${body && !file ? ` ${body}` : ""}`);
+    const json = (status: number, data: unknown = {}) =>
+      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
+    if (path === "/files/contents") {
+      const text = wings.disk.get(file);
+      return text === undefined ? json(404) : response.writeHead(200).end(text);
+    }
+    if (path === "/files/write") {
+      wings.disk.set(file, body);
+      return response.writeHead(204).end();
+    }
+    if (path === "" && request.method === "GET") return json(200, { state: wings.state });
+    json(204);
+  });
+});
+
+export async function start() {
+  await runMigrations(db);
+  await new Promise<void>((resolve) => wingsServer.listen(0, "127.0.0.1", resolve));
+}
+
+export async function stop() {
+  await new Promise((resolve) => wingsServer.close(resolve));
+  await pool.end();
+}
+
+export interface Harness {
+  app: FastifyInstance;
+  config: Config;
+  cookies: Record<string, string>;
+  serverId: string;
+  /** O servidor e a máquina como estão no banco agora. */
+  rows: () => Promise<{ server: typeof servers.$inferSelect; machine: typeof machines.$inferSelect }>;
+}
+
+/** Banco limpo, dono logado, uma máquina e um servidor 1.21.4 instalado e desligado. */
+export async function prepare(serverProperties?: string): Promise<Harness> {
+  await db.execute(sql`truncate table ${users}, ${machines} cascade`);
+  wings.disk = new Map(serverProperties === undefined ? [] : [["server.properties", serverProperties]]);
+  wings.state = "offline";
+  wings.calls = [];
+  wings.down = false;
+  const setupToken = randomBytes(24).toString("hex");
+  const config = loadConfig({
+    DATABASE_URL: databaseUrl,
+    SETUP_TOKEN: setupToken,
+    LOG_LEVEL: "silent",
+    SECRET_KEY: randomBytes(32).toString("hex"),
+    REVISIONS_DIR: await tempDir(),
+  });
+  const app = await buildApp({ config, db });
+  const setup = await app.inject({
+    method: "POST",
+    url: "/api/v1/auth/setup",
+    payload: { setupToken, username: "dono", password: randomBytes(24).toString("hex") },
+  });
+  const cookies = { [SESSION_COOKIE]: setup.cookies.find((c) => c.name === SESSION_COOKIE)?.value ?? "" };
+  const registered = await app.inject({
+    method: "POST",
+    url: "/api/v1/machines",
+    cookies,
+    payload: {
+      name: "Máquina principal",
+      address: "203.0.113.10",
+      wingsHost: "127.0.0.1",
+      wingsPort: (wingsServer.address() as AddressInfo).port,
+      sftpPort: 2022,
+      dataDir: "/srv/wings",
+    },
+  });
+  const { machine, wingsConfig } = registered.json();
+  token = JSON.parse(/^token: (".*")$/m.exec(wingsConfig)?.[1] ?? '""');
+  const [row] = await db
+    .insert(servers)
+    .values({
+      machineId: machine.id,
+      name: "Sobrevivência",
+      minecraftVersion: "1.21.4",
+      paperBuild: 232,
+      jarUrl: "https://fill-data.papermc.io/v1/objects/x/paper-1.21.4-232.jar",
+      jarSha256: "2".repeat(64),
+      image: "ghcr.io/pelican-eggs/yolks:java_21",
+      memoryMb: 2048,
+      port: 25601,
+      state: "offline",
+      eulaAcceptedAt: new Date(),
+    })
+    .returning();
+  const serverId = row?.id ?? "";
+  const rows = async () => {
+    const [found] = await db
+      .select({ server: servers, machine: machines })
+      .from(servers)
+      .innerJoin(machines, eq(servers.machineId, machines.id))
+      .where(eq(servers.id, serverId));
+    if (!found) throw new Error("servidor de teste sumiu");
+    return found;
+  };
+  return { app, config, cookies, serverId, rows };
+}
