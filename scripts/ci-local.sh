@@ -16,6 +16,9 @@ pnpm install --frozen-lockfile
 echo "==> Formatação e lint (Biome)"
 pnpm check
 
+echo "==> Script de instalação"
+bash scripts/test/jamalia.test.sh
+
 echo "==> Tipos"
 pnpm typecheck
 

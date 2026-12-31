@@ -11,20 +11,52 @@ Painel para gerenciar servidores de jogos, com revisões, ambientes, logs, edito
 | `apps/api` | API em Node.js + TypeScript (Fastify, Drizzle e PostgreSQL) |
 | `apps/web` | Painel em Next.js + TypeScript (telas da etapa 1) |
 | `docs` | Requisitos e documentação |
-| `scripts` | `ci-local.sh` (formatação, tipos, build e testes) e `e2e-web.sh` (testes do painel no navegador) |
+| `scripts` | `jamalia.sh` (instala e opera o sistema), `ci-local.sh` (formatação, tipos, build e testes) e `e2e-web.sh` (testes do painel no navegador) |
 
-## Subir local no WSL
+## Instalar com o script
 
-Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta do repositório.
+Numa máquina Linux (ou Ubuntu no WSL) com Docker e Docker Compose v2, na pasta do repositório:
 
-1. Crie o `.env` com senhas novas (ele nunca vai para o git):
+1. Confira a máquina sem instalar nada. O script olha Docker, Compose, memória livre (3 GiB), disco (10 GiB) e as portas, e diz o que falta:
 
    ```bash
-   cp .env.example .env
-   sed -i "s/^JAMALIA_DB_PASSWORD=.*/JAMALIA_DB_PASSWORD=$(openssl rand -hex 24)/" .env
-   sed -i "s/^JAMALIA_SETUP_TOKEN=.*/JAMALIA_SETUP_TOKEN=$(openssl rand -hex 24)/" .env
-   sed -i "s/^JAMALIA_SECRET_KEY=.*/JAMALIA_SECRET_KEY=$(openssl rand -hex 32)/" .env
+   scripts/jamalia.sh verificar
    ```
+
+2. Instale. O script cria o `.env` com senhas e chaves novas (só o seu usuário lê, e elas não aparecem na tela) e sobe banco, API e painel:
+
+   ```bash
+   scripts/jamalia.sh instalar
+   ```
+
+   Guarde uma cópia da `JAMALIA_SECRET_KEY` do `.env` fora da máquina. Sem a chave original, o painel não fala mais com as máquinas e é preciso cadastrá-las de novo.
+
+3. Abra o painel (http://localhost:8120) e crie a conta do dono com o código de instalação: `grep ^JAMALIA_SETUP_TOKEN= .env | cut -d= -f2`.
+
+4. Ligue esta máquina ao painel seguindo [Ligar uma máquina](#ligar-uma-máquina-wings).
+
+- **Prefixo e portas:** `scripts/jamalia.sh instalar --prefixo teste --porta-web 18120 --porta-api 18130 --porta-banco 15440 --porta-wings 18140 --porta-sftp 12022 --env .env.teste` cria uma segunda instalação ao lado da primeira. Use o mesmo `--env` nos outros comandos. Veja todas as opções com `scripts/jamalia.sh --help`.
+- **O que o script toca:** só o que leva as duas labels desta instalação (`io.jamalia.managed=true` e `io.jamalia.instance=<prefixo>`). Ele nunca roda `prune` e não mexe em outros projetos.
+- **Dona da instalação:** o `instalar` grava qual pasta do repositório e qual `.env` são donos do prefixo, em `~/.local/state/jamalia/instalacoes/<prefixo>`. Outra cópia não instala com esse prefixo, nem com uma cópia do `.env`. Sem esse registro, o script confere a pasta e o `.env` com que o Docker Compose subiu o painel: outro arquivo na mesma pasta, com o mesmo prefixo, uma cópia ou um link para outro arquivo não servem (um link para o próprio `.env` serve). Se sobrou só o banco ou um servidor de jogo, ou se o painel subiu sem `--env-file`, o script não adivinha: para e mostra o comando para subir o painel uma vez pela pasta e com o `.env` certos.
+- **Rede:** o script não abre portas no roteador nem no firewall. Isso fica com você.
+- **sudo:** o script não usa. Quando falta algo que pede sudo (por exemplo, acesso ao Docker), ele para e mostra o comando para o dono da máquina rodar.
+
+## Subir local no WSL (sem o script)
+
+Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta do repositório. Prefira o [script](#instalar-com-o-script): ele faz estes passos e confere a máquina antes.
+
+1. Crie o `.env` com senhas novas (ele nunca vai para o git). Se já existe um `.env` nesta pasta, pule este passo: criar de novo troca as chaves e o painel perde o acesso ao banco e às máquinas.
+
+   ```bash
+   if [ -e .env ]; then echo "Já existe um .env aqui: pule este passo."; else
+     cp .env.example .env && chmod 600 .env
+     sed -i "s/^JAMALIA_DB_PASSWORD=.*/JAMALIA_DB_PASSWORD=$(openssl rand -hex 24)/" .env
+     sed -i "s/^JAMALIA_SETUP_TOKEN=.*/JAMALIA_SETUP_TOKEN=$(openssl rand -hex 24)/" .env
+     sed -i "s/^JAMALIA_SECRET_KEY=.*/JAMALIA_SECRET_KEY=$(openssl rand -hex 32)/" .env
+   fi
+   ```
+
+   Se esta máquina já tem outra instalação do Jamalia (de outra pasta ou de outro `.env`), troque antes o prefixo e as portas, como em [Segunda instalação](#segunda-instalação-na-mesma-máquina) abaixo. Com o mesmo prefixo, o `docker compose up` toma os containers e o banco da outra. O `scripts/jamalia.sh instalar` confere isso e para com um aviso, mesmo com um `.env` feito à mão.
 
 2. Suba o banco, a API e o painel. As portas ficam no `.env` (painel na 8120, API na 8130 e banco na 5440, só nesta máquina):
 
@@ -53,7 +85,9 @@ Precisa de Ubuntu no WSL com Docker e Docker Compose. Os comandos rodam na pasta
 
 O Compose só cria o que leva o prefixo da instância (`jamalia-` por padrão) e a label `io.jamalia.managed=true`; nada de outros projetos é tocado.
 
-**Segunda instalação na mesma máquina** (para testar sem derrubar a principal): use outra pasta e, no `.env` dela, mude o prefixo e as portas. Exemplo:
+### Segunda instalação na mesma máquina
+
+Para testar sem derrubar a principal, use outra pasta e, no `.env` dela, mude o prefixo e as portas. Exemplo:
 
 ```bash
 sed -i -e "s/^JAMALIA_INSTANCE=.*/JAMALIA_INSTANCE=jamalia-teste/" \
