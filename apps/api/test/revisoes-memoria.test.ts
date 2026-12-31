@@ -48,9 +48,9 @@ describe("memória da máquina reservada com trava", () => {
   it("aplicar de novo espera a trava da máquina e conta a reserva feita enquanto esperava", async () => {
     const [a, b] = await two();
     const seen = await draft(a, 4096);
-    wings.down = true;
+    wings.failing.add("/sync");
     expect((await publish(a, seen)).statusCode).toBe(502);
-    wings.down = false;
+    wings.failing.clear();
     // Outra reserva segura a máquina (como uma publicação no meio) e fica com a memória livre.
     const { retry } = await db.transaction(async (tx) => {
       await tx.select().from(machines).for("update");

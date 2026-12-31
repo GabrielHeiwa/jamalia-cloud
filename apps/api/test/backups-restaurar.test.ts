@@ -8,6 +8,7 @@ beforeAll(start);
 afterAll(stop);
 beforeEach(async () => {
   h = await prepare("motd=Mundo\n");
+  wings.autoFinish = false;
   await h.api("GET", "/revisions");
 });
 

@@ -757,10 +757,13 @@ paths:
         nova; se não conseguir, ou se o git tiver outro histórico que não bate com o banco,
         recusa com o mesmo 503 e não cria nada.
 
-        Backup antes de publicar (E2-07, `x-status` da parte: planejado): depois de conferir a
-        prévia e antes de criar a revisão, a API faz um backup `publish` do mundo e espera ele
-        terminar (até `BACKUP_WAIT_SECONDS`, padrão 600). Se o backup falhar ou passar do
-        tempo, não cria nem aplica nada: 502 `backup_falhou`. O backup feito vem em `backup`.
+        Backup antes de publicar (E2-07): depois de conferir a prévia e a memória e antes de
+        criar a revisão, a API faz um backup `publish` do mundo e espera ele terminar (até
+        `BACKUP_WAIT_SECONDS`, de 1 a 3600, padrão 600), com a gravação do jogo já ligada de
+        novo. Se o backup falhar ou passar do tempo, não cria nem aplica nada: 502
+        `backup_falhou` (o que passou do tempo vira `failed` com `sem_resposta`). Com a máquina
+        fora do ar, 502 `maquina_indisponivel`, também sem criar nada. O backup feito vem em
+        `backup`.
       x-status: implementado
       requestBody:
         required: true
@@ -900,8 +903,8 @@ paths:
         (inclusive que não sobrou chave de uma tentativa que falhou), e `restarted` só vem
         depois de o servidor reiniciar de verdade.
 
-        Backup antes de voltar (E2-04, `x-status` da parte: planejado): depois de conferir a
-        prévia e antes de criar a revisão, a API faz um backup `before_revert` do mundo e
+        Backup antes de voltar (E2-04): depois de conferir a prévia e a memória e antes de
+        criar a revisão, a API faz um backup `before_revert` do mundo e
         espera ele terminar, como no publicar (502 `backup_falhou` sem criar nada). O backup
         feito vem em `backup`.
 
@@ -926,7 +929,7 @@ paths:
                     properties:
                       backups:
                         type: array
-                        x-status: planejado
+                        x-status: implementado
                         description: "Backups prontos feitos na revisão de destino, para a pergunta do E2-05"
                         items: { $ref: "#/components/schemas/Backup" }
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -1388,7 +1391,7 @@ components:
             `reinstalling`: trocando o jar; o estado vai para `installing` e volta sozinho
             (liga de novo se estava ligado).
         backup:
-          x-status: planejado
+          x-status: implementado
           description: "O backup feito antes de criar a revisão: `publish` ao publicar, `before_revert` ao voltar. Não vem em aplicar de novo"
           allOf: [{ $ref: "#/components/schemas/Backup" }]
     Backup:

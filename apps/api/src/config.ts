@@ -40,6 +40,8 @@ export interface Config {
   revisionsDir: string;
   /** Hora do backup diário (E2-07), de 0 a 23, no fuso da API. */
   backupDailyHour: number;
+  /** Quanto publicar e voltar esperam o backup do mundo terminar (E2-07), em segundos. */
+  backupWaitSeconds: number;
 }
 
 type Env = Record<string, string | undefined>;
@@ -115,7 +117,15 @@ export function loadConfig(env: Env = process.env): Config {
     firstGamePort: gamePort(env, "FIRST_GAME_PORT", 25565),
     revisionsDir: env.REVISIONS_DIR?.trim() || "data/revisions",
     backupDailyHour: hour(env, "BACKUP_DAILY_HOUR", 4),
+    backupWaitSeconds: waitSeconds(env, "BACKUP_WAIT_SECONDS", 600),
   };
+}
+
+/** Até uma hora: depois disso o backup sem aviso já é dado como perdido (`sem_resposta`). */
+function waitSeconds(env: Env, name: string, fallback: number): number {
+  const value = integer(env, name, fallback);
+  if (value > 3600) throw new Error(`Variável de ambiente ${name} precisa ficar entre 1 e 3600`);
+  return value;
 }
 
 function gamePort(env: Env, name: string, fallback: number): number {

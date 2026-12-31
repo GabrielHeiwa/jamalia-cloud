@@ -168,6 +168,45 @@ export async function startBackup(
   return fresh ?? row;
 }
 
+/** O backup antes de publicar ou voltar não ficou pronto (falhou ou passou do prazo). */
+export class BackupFailed extends Error {}
+
+/**
+ * Desiste de um backup sem aviso do Wings: vira `failed` com `sem_resposta` e a gravação do jogo
+ * volta. Um aviso que chegue depois ainda marca o backup como pronto (`finishBackup`).
+ */
+export async function expire(db: Db, target: BackupTarget, id: string, log: FastifyBaseLogger) {
+  const [gone] = await db
+    .update(serverBackups)
+    .set({ status: "failed", failure: "sem_resposta", finishedAt: new Date() })
+    .where(and(eq(serverBackups.id, id), eq(serverBackups.status, "creating")))
+    .returning();
+  if (gone?.savePaused) await resumeSaving(target, log);
+  return Boolean(gone);
+}
+
+/**
+ * Faz um backup e espera o aviso do Wings por até `waitMs` (E2-04 e E2-07: antes de publicar e
+ * de voltar). Pronto, devolve o backup; senão `BackupFailed`, além dos erros de `startBackup`.
+ */
+export async function backupAndWait(
+  db: Db,
+  target: BackupTarget,
+  kind: "publish" | "before_revert",
+  waitMs: number,
+  log: FastifyBaseLogger,
+): Promise<BackupRow> {
+  const { id } = await startBackup(db, target, { kind }, log);
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const [now] = await db.select().from(serverBackups).where(eq(serverBackups.id, id));
+    if (now?.status === "ready") return now;
+    if (!now || now.status === "failed") throw new BackupFailed();
+    if (Date.now() >= deadline && (await expire(db, target, id, log))) throw new BackupFailed();
+    await sleep(backupDefaults.pollMs);
+  }
+}
+
 /** Aviso do Wings ao terminar a cópia. Só vale para backups dos servidores da própria máquina. */
 export async function finishBackup(
   db: Db,
@@ -184,6 +223,9 @@ export async function finishBackup(
   if (!found) return false;
   const { backup, server } = found;
   const ok = result.successful && Boolean(result.checksum);
+  // A gravação volta antes de o backup ficar pronto: quem espera por ele (publicar, voltar)
+  // só segue com o jogo salvando de novo.
+  if (backup.savePaused) await resumeSaving({ ...target, server }, log);
   await db
     .update(serverBackups)
     .set({
@@ -202,7 +244,6 @@ export async function finishBackup(
         ),
       ),
     );
-  if (backup.savePaused) await resumeSaving({ ...target, server }, log);
   return true;
 }
 

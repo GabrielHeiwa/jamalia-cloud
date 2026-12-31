@@ -22,7 +22,8 @@ const draft = async (change: object) => {
   return { baseRevision, version };
 };
 const revisions = async () => (await db.select().from(serverRevisions)).length;
-const sent = () => wings.calls.filter((call) => call.startsWith("POST")).length;
+// Sem contar o backup do mundo antes de publicar (comandos de salvar e a cópia).
+const sent = () => wings.calls.filter((call) => /^POST (?!\/commands|\/backup)/.test(call)).length;
 const disk = () => wings.disk.get("server.properties");
 /** A próxima leitura do arquivo na máquina falha; as outras passam. */
 const failNextRead = () => {

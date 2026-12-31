@@ -1,6 +1,6 @@
 // Apoio dos testes de revisões: Paper e Wings de mentira, dono logado e um servidor pronto.
 // ATENÇÃO: prepare() apaga o banco de DATABASE_URL; só aceita o descartável do ci-local (local, _test).
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -89,7 +89,13 @@ export const wings = {
   saveSilent: false,
   /** Backups guardados: uma cópia da pasta do servidor por backup. */
   backups: new Map<string, Map<string, string>>(),
+  /** Como o Wings real: avisa o painel sozinho quando a cópia termina (desligue para avisar à mão). */
+  autoFinish: true,
+  /** Com `autoFinish`, o aviso diz que a cópia falhou. */
+  copyFails: false,
 };
+/** Aviso de fim de cópia ao painel, pelo harness do teste em andamento. */
+let finished: (uuid: string) => Promise<unknown> = async () => undefined;
 // Prazos curtos: um reinício que não termina falha em meio segundo, não em três minutos.
 Object.assign(applyDefaults, { pollMs: 5, stopTimeoutMs: 500, restartTimeoutMs: 500 });
 
@@ -154,7 +160,9 @@ const wingsServer = createServer((request, response) => {
     if (path === "/backup") {
       const { uuid } = JSON.parse(body) as { uuid: string };
       wings.backups.set(uuid, new Map(wings.disk));
-      return json(202);
+      json(202);
+      if (wings.autoFinish) setImmediate(() => void finished(uuid));
+      return;
     }
     const backup = /^\/backup\/([0-9a-f-]+)(\/restore)?$/.exec(path);
     if (backup) {
@@ -227,6 +235,8 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
   wings.logs = [];
   wings.saveSilent = false;
   wings.backups = new Map();
+  wings.autoFinish = true;
+  wings.copyFails = false;
   const setupToken = randomBytes(24).toString("hex");
   const config = loadConfig({
     DATABASE_URL: databaseUrl,
@@ -298,6 +308,13 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
       url: `/api/remote${path}`,
       headers: { authorization: `Bearer ${tokenId}.${token}` },
       ...(payload ? { payload } : {}),
+    });
+  finished = (uuid) =>
+    remote("POST", `/backups/${uuid}`, {
+      successful: !wings.copyFails,
+      checksum: createHash("sha1").update(uuid).digest("hex"),
+      checksum_type: "sha1",
+      size: 1024,
     });
   return { app, config, cookies, serverId, rows, api, remote };
 }
