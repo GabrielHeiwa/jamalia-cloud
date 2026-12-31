@@ -13,6 +13,7 @@ beforeAll(start);
 afterAll(stop);
 beforeEach(async () => {
   h = await prepare("motd=base\n");
+  wings.autoFinish = false;
   await db.update(servers).set({ appliedRevision: 3 }).where(eq(servers.id, h.serverId));
 });
 

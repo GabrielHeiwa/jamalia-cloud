@@ -1,11 +1,20 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { isRestoring } from "../backups/backups.js";
+import {
+  BackupBusy,
+  BackupFailed,
+  type BackupRow,
+  backupAndWait,
+  isRestoring,
+  publicBackup,
+  RestoreBusy,
+  SaveNotPaused,
+} from "../backups/backups.js";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { type RevisionConfig, serverDrafts, serverRevisions, servers } from "../db/schema.js";
+import { type RevisionConfig, serverBackups, serverDrafts, serverRevisions, servers } from "../db/schema.js";
 import { ApplyFailed, applyRevision } from "../revisions/apply.js";
 import { compare, fingerprint, heavier, type Needs } from "../revisions/compare.js";
 import { HistoryUnavailable, RevisionRepos } from "../revisions/git.js";
@@ -20,7 +29,9 @@ import {
   serial,
 } from "../revisions/store.js";
 import { withMachineLocked } from "../servers/memory.js";
+import { WingsRejected, WingsUnavailable } from "../servers/wings.js";
 import { requireUser } from "./auth.js";
+import { Backup } from "./backups.js";
 import { draftVersion } from "./drafts.js";
 import { apiError, ErrorBody, restoringNow } from "./errors.js";
 import {
@@ -42,7 +53,11 @@ const RevisionParams = Type.Object({ ...Params.properties, number: Type.Integer(
 const Published = Type.Object({
   revision: RevisionSummary,
   applied: Type.Union(["next_start", "live", "restarted", "reinstalling"].map((v) => Type.Literal(v))),
+  /** O backup do mundo feito antes de criar a revisão; não vem em aplicar de novo. */
+  backup: Type.Optional(Backup),
 });
+/** Voltar traz também os backups prontos da revisão de destino, para a pergunta do E2-05. */
+const Reverted = Type.Object({ ...Published.properties, backups: Type.Array(Backup) });
 const Base = {
   baseRevision: Type.Integer({ minimum: 1 }),
   version: Type.String({ maxLength: 100 }),
@@ -133,17 +148,45 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     to: RevisionRow,
     status: number,
     allowed: Needs,
+    extra: object = {},
   ) {
     const server = (await fresh(target.server.id)) ?? target.server;
     const from = (server.appliedRevision && (await findRevision(server.id, server.appliedRevision))) || to;
     try {
       const applied = await applyRevision(db, { ...target, server }, from, to, { allowed });
-      return reply.code(status).send({ revision: summary(to), applied });
+      return reply.code(status).send({ revision: summary(to), applied, ...extra });
     } catch (error) {
       if (!(error instanceof ApplyFailed)) throw error;
       reply.log.warn({ err: error, server: server.id }, "revisão criada, mas não aplicada");
       return apiError(reply, 502, "revisao_nao_aplicada", "Criada, mas não aplicada. Tente aplicar de novo.");
     }
+  }
+
+  /** Backups prontos com a etiqueta da revisão `number`, do mais novo para o mais antigo. */
+  const readyAt = async (serverId: string, number: number) =>
+    (
+      await db
+        .select()
+        .from(serverBackups)
+        .where(
+          and(
+            eq(serverBackups.serverId, serverId),
+            eq(serverBackups.status, "ready"),
+            eq(serverBackups.revision, number),
+          ),
+        )
+        .orderBy(desc(serverBackups.createdAt))
+    ).map(publicBackup);
+  function backupError(reply: FastifyReply, error: unknown) {
+    if (error instanceof BackupBusy) {
+      return apiError(reply, 409, "backup_em_andamento", "Espere o backup em andamento terminar.");
+    }
+    if (error instanceof RestoreBusy) return restoringNow(reply);
+    if (error instanceof BackupFailed || error instanceof SaveNotPaused) {
+      return apiError(reply, 502, "backup_falhou", "O backup do mundo não terminou. Nada foi criado.");
+    }
+    if (error instanceof WingsUnavailable || error instanceof WingsRejected) return machineDown(reply);
+    throw error;
   }
 
   /** Cria a revisão seguinte com `input` e aplica. Rode dentro de `serial`. */
@@ -180,6 +223,17 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     // Sem a revisão, a reserva volta para o que o servidor tinha.
     const giveBack = () =>
       db.update(servers).set({ memoryMb: server.memoryMb }).where(eq(servers.id, server.id));
+    // E2-04 e E2-07: o mundo de agora fica guardado antes de a revisão nova existir. Sem o
+    // backup pronto, nada é criado nem aplicado.
+    const kind = input.restoredFrom === null ? "publish" : "before_revert";
+    const waitMs = config.backupWaitSeconds * 1000;
+    let backup: BackupRow;
+    try {
+      backup = await backupAndWait(db, { ...target, server }, kind, waitMs, request.log);
+    } catch (error) {
+      await giveBack();
+      return backupError(reply, error);
+    }
     const row = await addRevision(db, repos, key, server.id, {
       config: input.config,
       secrets: input.secrets,
@@ -195,7 +249,11 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     });
     if (row instanceof HistoryUnavailable) return historyDown(reply, row);
     await input.after?.();
-    return apply(reply, target, row, 201, preview.needs);
+    const extra =
+      input.restoredFrom === null
+        ? { backup: publicBackup(backup) }
+        : { backup: publicBackup(backup), backups: await readyAt(server.id, input.restoredFrom) };
+    return apply(reply, target, row, 201, preview.needs, extra);
   }
 
   /** A prévia de aplicar de novo: da revisão que está no servidor para a pendente, com o disco. */
@@ -302,16 +360,16 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
       ),
   );
 
-  // E2-04 e E2-05: voltar cria uma revisão nova igual à escolhida e nunca mexe no mundo.
-  // Aqui entram, com a parte de backups, o backup do mundo antes de voltar e a pergunta se o
-  // dono quer restaurar um backup. Até lá, voltar só troca a configuração.
+  // E2-04 e E2-05: voltar faz um backup do mundo, cria uma revisão nova igual à escolhida e nunca
+  // mexe no mundo. A resposta traz os backups da revisão de destino, para a tela perguntar se o
+  // dono quer restaurar um deles.
   app.post(
     "/servers/:serverId/revisions/:number/restore",
     {
       schema: {
         params: RevisionParams,
         body: Type.Object(Base),
-        response: { 201: Published, 400: ErrorBody, ...Errors, 409: Stale },
+        response: { 201: Reverted, 400: ErrorBody, ...Errors, 409: Stale },
       },
     },
     async (request, reply) =>

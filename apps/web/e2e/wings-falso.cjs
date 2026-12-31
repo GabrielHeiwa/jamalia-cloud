@@ -1,6 +1,7 @@
 // Wings de mentira para o e2e, com as rotas e respostas do Wings 1.0.0 que a API usa: estado da
 // máquina, criar, instalar (avisando o painel em /api/remote, como o Wings faz), ligar, desligar,
-// reiniciar, gravar, ler e listar arquivos, sincronizar e apagar. Também faz o papel da API do Paper (versões e build), para o
+// reiniciar, gravar, ler e listar arquivos, sincronizar, apagar e fazer backup (com os comandos de
+// salvar no console, como o Paper, e o aviso ao painel quando a cópia termina). Também faz o papel da API do Paper (versões e build), para o
 // teste não depender da internet. Fica só em e2e/: não entra na imagem de produção.
 // A prova com o Wings e o Paper de verdade fica nas evidências do PR.
 // Uso: node e2e/wings-falso.cjs <porta>
@@ -56,6 +57,14 @@ const pedidos = [];
 const servidores = new Map(); // uuid -> { state, timers }
 const discos = new Map(); // uuid -> Map(caminho sem a barra inicial -> texto)
 const disco = (uuid) => discos.get(uuid) ?? discos.set(uuid, new Map()).get(uuid);
+const consoles = new Map(); // uuid -> linhas do console do jogo
+const consoleDe = (uuid) => consoles.get(uuid) ?? consoles.set(uuid, []).get(uuid);
+// Respostas do Paper aos comandos que a API manda antes de copiar o mundo.
+const respostas = {
+  "save-off": ["Automatic saving is now disabled"],
+  "save-on": ["Automatic saving is now enabled"],
+  "save-all flush": ["Saving the game (this may take a moment!)", "Saved the game"],
+};
 const caminho = (url, nome = "file") => (url.searchParams.get(nome) ?? "").replace(/^\/+|\/+$/g, "");
 
 const json = (res, status, body) =>
@@ -77,6 +86,25 @@ async function avisar(caminho, body) {
       ...(body ? { "content-type": "application/json" } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
+  }).catch(() => null);
+}
+
+/** Fim da cópia de um backup, como o Wings avisa em /api/remote/backups/{id}. */
+function backupPronto(id) {
+  if (!painel) return;
+  void fetch(`${painel.remote}/api/remote/backups/${id}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${painel.tokenId}.${painel.token}`,
+      accept: "application/json",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      successful: true,
+      checksum: hash.slice(0, 40),
+      checksum_type: "sha1",
+      size: 1024,
+    }),
   }).catch(() => null);
 }
 
@@ -127,7 +155,7 @@ async function api(req, res, url) {
     return res.writeHead(202).end();
   }
   const m =
-    /^\/api\/servers\/([0-9a-f-]{36})(\/power|\/files\/write|\/files\/contents|\/files\/list-directory|\/sync)?$/.exec(
+    /^\/api\/servers\/([0-9a-f-]{36})(\/power|\/files\/write|\/files\/contents|\/files\/list-directory|\/sync|\/commands|\/logs|\/backup)?$/.exec(
       url.pathname,
     );
   const s = m && servidores.get(m[1]);
@@ -182,6 +210,22 @@ async function api(req, res, url) {
     if (disco(uuid).get("qa-falhar") === "sim") return json(res, 503, { errors: [{ code: "offline" }] });
     pedidos.push({ acao: "sincronizar", uuid });
     return res.writeHead(204).end();
+  }
+  if (req.method === "POST" && m[2] === "/commands") {
+    if (s.state !== "running")
+      return json(res, 502, { error: "Cannot send commands to a stopped server instance." });
+    const linhas = consoleDe(uuid);
+    for (const comando of JSON.parse(await ler(req)).commands ?? []) {
+      for (const texto of respostas[comando] ?? []) linhas.push(`[12:00:00 INFO]: ${texto}`);
+      if (comando.startsWith("say ")) linhas.push(`[12:00:00 INFO]: [Server] ${comando.slice(4)}`);
+    }
+    return res.writeHead(204).end();
+  }
+  if (req.method === "GET" && m[2] === "/logs") return json(res, 200, { data: consoleDe(uuid).slice(-100) });
+  if (req.method === "POST" && m[2] === "/backup") {
+    const { uuid: id } = JSON.parse(await ler(req));
+    setTimeout(() => backupPronto(id), 300);
+    return res.writeHead(202).end();
   }
   if (req.method === "DELETE" && !m[2]) {
     for (const t of s.timers) clearTimeout(t);
