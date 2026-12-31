@@ -24,6 +24,8 @@ export interface Machine {
   wingsPort?: number;
   sftpPort?: number;
   dataDir?: string;
+  /** Pasta dos backups escolhida (E2-09); `null`: `<dataDir>/backups`. */
+  backupDir?: string | null;
 }
 
 export type NewMachine = Required<

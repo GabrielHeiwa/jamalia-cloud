@@ -12,6 +12,7 @@ import { useResource } from "@/lib/use-resource";
 import servidor from "../../servidores/[id]/servidor.module.css";
 import tela from "../../tela.module.css";
 import styles from "../maquina.module.css";
+import { PastaBackups } from "./pasta-backups";
 
 // E1-06: detalhe de uma máquina, atualizado a cada 10 s, e o config.yml do Wings para baixar de novo.
 export default function MaquinaPage() {
@@ -87,6 +88,8 @@ export default function MaquinaPage() {
           <dd className="mono">{machine.dataDir}</dd>
         </dl>
       </section>
+
+      <PastaBackups machine={machine} onSaved={reload} />
 
       <section className={`panel ${styles.config}`} aria-labelledby="config">
         <div>
