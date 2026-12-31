@@ -603,7 +603,7 @@ paths:
         revisão 1 aqui, a partir do estado atual: versão, memória, limites e o
         `server.properties` lido do servidor. Para isso a máquina precisa responder (502) e a
         instalação precisa ter terminado (409 `servidor_instalando`).
-      x-status: planejado
+      x-status: implementado
       responses:
         "200": { description: Rascunho, content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -633,7 +633,7 @@ paths:
 
         Trocar `minecraftVersion` fixa o build estável mais novo do Paper dessa versão, que
         aparece em `config.paperBuild` antes de publicar.
-      x-status: planejado
+      x-status: implementado
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/DraftInput" } } }
@@ -648,7 +648,7 @@ paths:
     delete:
       tags: [Revisões]
       summary: Descarta o rascunho
-      x-status: planejado
+      x-status: implementado
       responses:
         "204": { description: Descartado (ou já não havia rascunho) }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -709,7 +709,7 @@ paths:
         novo, por exemplo), a API refaz o git a partir das revisões do banco antes de gravar a
         nova; se não conseguir, ou se o git tiver outro histórico que não bate com o banco,
         recusa com o mesmo 503 e não cria nada.
-      x-status: planejado
+      x-status: implementado
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/PublishInput" } } }
@@ -726,7 +726,7 @@ paths:
     get:
       tags: [Revisões]
       summary: Histórico de revisões, da mais nova para a mais antiga (E2-04)
-      x-status: planejado
+      x-status: implementado
       responses:
         "200":
           description: Histórico
@@ -772,7 +772,7 @@ paths:
         Confere de novo a memória livre da máquina, como o publicar, com a mesma trava: se
         outro servidor ocupou a memória depois da falha, recusa com `memoria_insuficiente` e a
         revisão continua pendente. A resposta 200 traz em `revision.number` a revisão aplicada.
-      x-status: planejado
+      x-status: implementado
       requestBody:
         required: false
         content:
@@ -796,7 +796,7 @@ paths:
     get:
       tags: [Revisões]
       summary: Uma revisão com a configuração dela (E2-04)
-      x-status: planejado
+      x-status: implementado
       responses:
         "200": { description: Revisão, content: { application/json: { schema: { $ref: "#/components/schemas/Revision" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -818,7 +818,7 @@ paths:
         `restore`. A `version` muda quando outra revisão é criada, quando outra chega ao
         servidor, a cada gravação do rascunho e quando o efeito lido do `server.properties` da
         máquina muda.
-      x-status: planejado
+      x-status: implementado
       responses:
         "200": { description: Diferenças, content: { application/json: { schema: { $ref: "#/components/schemas/Preview" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -850,7 +850,7 @@ paths:
 
         Ainda não existe: o backup do mundo antes de voltar (E2-04) e a pergunta se o dono
         também quer restaurar um backup (E2-05). Os dois chegam com a parte de backups.
-      x-status: planejado
+      x-status: implementado
       requestBody:
         required: true
         content: { application/json: { schema: { type: object, required: [baseRevision, version], properties: { baseRevision: { type: integer }, version: { type: string, description: "A `version` da prévia que o dono viu" }, confirmDowngrade: { type: boolean } } } } }

@@ -4,7 +4,7 @@ import { and, desc, eq } from "drizzle-orm";
 import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { machines, type RevisionConfig, serverRevisions, servers } from "../db/schema.js";
+import { machines, type RevisionConfig, serverDrafts, serverRevisions, servers } from "../db/schema.js";
 import { type Comparison as Compared, compare, fingerprint, withPending } from "../revisions/compare.js";
 import { HistoryUnavailable, RevisionRepos } from "../revisions/git.js";
 import {
@@ -43,7 +43,7 @@ export const ServerConfig = Type.Object({
     }),
   ),
 });
-const RevisionSummary = Type.Object({
+export const RevisionSummary = Type.Object({
   number: Type.Integer(),
   createdAt: Type.String(),
   author: Nullable(Type.String()),
@@ -131,9 +131,11 @@ export async function effectOf(
   return withPending(direct, pending, appliedNumber, current.number);
 }
 
-/** Versão da prévia de voltar a uma revisão: muda se outra revisão for criada ou aplicada. */
-export const restoreVersion = (target: number, current: number, applied: number | null) =>
-  fingerprint("voltar", target, current, applied ?? current);
+/** Versão da prévia de voltar: muda se outra revisão for criada ou aplicada, ou se o rascunho for salvo. */
+export const restoreVersion = async (db: Db, to: number, current: RevisionRow, applied: number | null) => {
+  const [draft] = await db.select().from(serverDrafts).where(eq(serverDrafts.serverId, current.serverId));
+  return fingerprint("voltar", to, current.number, applied ?? current.number, draft?.version ?? null);
+};
 
 export interface RevisionTarget {
   server: typeof servers.$inferSelect;
@@ -255,7 +257,7 @@ export const revisionRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config 
         const target = await findRevision(server.id, request.params.number);
         if (!target) return apiError(reply, 404, "nao_encontrado", "Revisão não encontrada.");
         const effect = await effectOf(db, key, { server, current }, target.config, secretsOf(key, target));
-        const version = restoreVersion(target.number, current.number, server.appliedRevision);
+        const version = await restoreVersion(db, target.number, current, server.appliedRevision);
         return { ...effect, baseRevision: current.number, version };
       }),
   );
