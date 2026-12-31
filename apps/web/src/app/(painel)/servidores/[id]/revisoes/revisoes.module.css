@@ -13,8 +13,39 @@
   overflow-wrap: anywhere;
 }
 
-.linha[aria-current] {
+/*
+ * Ver abre a configuração numa linha logo abaixo da revisão. A linha aberta e a configuração formam
+ * um bloco só: mesma cor (também com o mouse em cima) e sem borda entre as duas. A classe repetida
+ * vence a cor de hover da tabela, que é global.
+ */
+
+/* No celular cada linha da tabela vira um bloco com respiro; o detalhe usa só o respiro da célula. */
+@media (max-width: 760px) {
+  .detalhe.detalhe {
+    padding: 0;
+  }
+}
+
+.detalhe.detalhe {
   background: var(--accent-soft);
+}
+
+.linha.linha[aria-current] {
+  border-bottom: 0;
+  background: var(--accent-soft);
+}
+
+.detalhe.detalhe:hover,
+.linha.linha[aria-current]:hover {
+  background: var(--accent-soft);
+}
+
+.detalhe.detalhe > td {
+  padding: 0 var(--space-4) var(--space-4);
+}
+
+.linha.linha[aria-current] > td {
+  border-bottom: 0;
 }
 
 .numero {
@@ -30,7 +61,8 @@
   padding: var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--canvas);
+  background: var(--surface);
+  scroll-margin-block: var(--space-4);
 }
 
 .config {
