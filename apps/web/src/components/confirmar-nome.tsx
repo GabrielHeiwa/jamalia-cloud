@@ -10,8 +10,12 @@ type Props = {
   name: string;
   confirmLabel: string;
   busyLabel: string;
+  /** Quando fechar sem confirmar é uma resposta ("Agora não"), não só desistir. */
+  cancelLabel?: string;
   /** Vermelho só para apagar (The Perigo Rule); o resto usa o botão principal. */
   danger?: boolean;
+  /** Pergunta opcional: fica no meio da página, sem travar o resto dela. */
+  inline?: boolean;
   /** A consequência, em uma ou duas frases. */
   children: ReactNode;
   onClose: () => void;
@@ -25,7 +29,9 @@ export function ConfirmarNome({
   name,
   confirmLabel,
   busyLabel,
+  cancelLabel = "Cancelar",
   danger,
+  inline,
   children,
   onClose,
   onConfirm,
@@ -37,8 +43,13 @@ export function ConfirmarNome({
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
-  }, []);
+    const el = dialog.current;
+    if (el?.open) return;
+    if (inline) {
+      el?.show();
+      el?.scrollIntoView({ block: "nearest" });
+    } else el?.showModal();
+  }, [inline]);
 
   async function confirm(event: FormEvent) {
     event.preventDefault();
@@ -54,7 +65,12 @@ export function ConfirmarNome({
   }
 
   return (
-    <dialog ref={dialog} className={styles.dialog} aria-labelledby={`${ids}-titulo`} onClose={onClose}>
+    <dialog
+      ref={dialog}
+      className={`${styles.dialog} ${inline ? styles.inline : ""}`}
+      aria-labelledby={`${ids}-titulo`}
+      onClose={onClose}
+    >
       <form onSubmit={confirm} className={styles.body}>
         <h2 id={`${ids}-titulo`}>{title}</h2>
         {children}
@@ -79,7 +95,7 @@ export function ConfirmarNome({
         )}
         <div className={styles.actions}>
           <button type="button" className="btn" onClick={() => dialog.current?.close()}>
-            Cancelar
+            {cancelLabel}
           </button>
           <button
             type="submit"

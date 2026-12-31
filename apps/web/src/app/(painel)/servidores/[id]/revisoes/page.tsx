@@ -1,12 +1,17 @@
 "use client";
 
 import { CircleAlert, CircleCheck, RotateCw } from "lucide-react";
+import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
+import { ConfirmarNome } from "@/components/confirmar-nome";
 import type { ServerState } from "@/lib/api";
 import { ApiError } from "@/lib/api";
+import { type Backup, backups } from "@/lib/api/backups";
 import { type Preview, previaNova, revisoes, type ServerConfig } from "@/lib/api/revisoes";
+import { tamanho } from "@/lib/formato";
 import { useResource } from "@/lib/use-resource";
+import { qual, tipo } from "../backups/rotulos";
 import { Ferramenta } from "../ferramenta";
 import { APLICADO, ConfirmarMudancas, efeitoMudou, NOMES, valor } from "../mudancas";
 import styles from "../servidor.module.css";
@@ -48,14 +53,20 @@ function resumo(antes: ServerConfig | undefined, depois: ServerConfig) {
 
 function Revisoes({
   id,
+  name,
   state,
   atualizar,
 }: {
   id: string;
+  name: string;
   state: ServerState;
   atualizar: () => Promise<unknown>;
 }) {
   const r = useMemo(() => revisoes(id), [id]);
+  // E2-05: depois de voltar, os backups prontos da revisão de destino; o dono escolhe um ou deixa o mundo.
+  const [trocar, setTrocar] = useState<{ n: number; opcoes: Backup[] }>();
+  const [escolhido, setEscolhido] = useState("");
+  const [restaurando, setRestaurando] = useState<Backup>();
   const carregar = useCallback(async () => {
     const lista = await r.list();
     const configs = await Promise.all(lista.revisions.map((rev) => r.get(rev.number)));
@@ -122,6 +133,7 @@ function Revisoes({
     const minha = ++vezAcao.current;
     setInfo("");
     setFalha("");
+    setRestaurando(undefined);
     let texto = "";
     let erro = "";
     try {
@@ -214,6 +226,68 @@ function Revisoes({
           <CircleCheck />
           {info}
         </p>
+      )}
+      {trocar && (
+        <ConfirmarNome
+          title="Restaurar também um backup?"
+          name={name}
+          confirmLabel="Restaurar o backup"
+          busyLabel="Restaurando…"
+          cancelLabel="Agora não"
+          inline
+          onClose={() => setTrocar(undefined)}
+          onConfirm={async (typed) => {
+            const x = trocar.opcoes.find((b) => b.id === escolhido);
+            if (!x) return;
+            await backups(id).restore(x.id, typed);
+            setTrocar(undefined);
+            setInfo("");
+            setRestaurando(x);
+            await atualizar();
+          }}
+        >
+          <p>
+            As configurações já são as da revisão {trocar.n}, mas o mundo continua o de agora (ele ficou
+            guardado no backup Antes de voltar). Para o mundo voltar também, escolha um backup da revisão{" "}
+            {trocar.n}: o que foi criado depois dele some, e o servidor desliga e fica desligado no fim.
+          </p>
+          <fieldset className={css.grupo}>
+            <legend className="label">Backups da revisão {trocar.n}</legend>
+            <div className={css.backups}>
+              {trocar.opcoes.map((b) => (
+                <label key={b.id} className={css.backup}>
+                  <input
+                    type="radio"
+                    name="backup"
+                    value={b.id}
+                    checked={escolhido === b.id}
+                    onChange={() => setEscolhido(b.id)}
+                  />
+                  <span className={css.mudou}>
+                    <strong>{data(b.createdAt)}</strong>
+                    <span className="muted">
+                      {tipo(b)}
+                      {b.sizeBytes != null && ` · ${tamanho(b.sizeBytes)}`}
+                      {b.note && ` · ${b.note}`}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </ConfirmarNome>
+      )}
+      {restaurando && (
+        <div role="status" className={`notice notice-info ${css.aviso}`}>
+          <RotateCw />
+          <span>
+            Restaurando {qual(restaurando)}. O servidor desliga antes e fica desligado no fim; a aba Backups
+            mostra quando terminar.
+          </span>
+          <Link className="btn" href={`/servidores/${encodeURIComponent(id)}/backups`}>
+            Abrir Backups
+          </Link>
+        </div>
       )}
       {falha && (
         <p role="alert" className="notice notice-error">
@@ -400,11 +474,18 @@ function Revisoes({
               async () =>
                 `Pronto: a revisão ${p.revision.number} usa as configurações da revisão ${voltar.n}. ${APLICADO[p.applied]}`,
             );
+            // Com backups da revisão de destino, a tela pergunta se o mundo volta também (E2-05).
+            const opcoes = p.backups ?? [];
+            if (opcoes.length) {
+              setEscolhido(opcoes[0]?.id ?? "");
+              setTrocar({ n, opcoes });
+            }
           }}
         >
           <p>
             O painel cria a revisão {voltar.diff.baseRevision + 1} com as configurações da revisão {voltar.n}.
-            O mundo e os arquivos do jogo não mudam, e o rascunho das Configurações continua guardado.
+            O mundo e os arquivos do jogo não mudam, e o rascunho das Configurações continua guardado. Antes,
+            o painel guarda um backup do mundo de agora.
           </p>
         </ConfirmarMudancas>
       )}
@@ -416,7 +497,13 @@ export default function RevisoesPage() {
   return (
     <Ferramenta>
       {(server, atualizar) => (
-        <Revisoes id={server.id} state={server.state} atualizar={atualizar} key={server.id} />
+        <Revisoes
+          id={server.id}
+          name={server.name}
+          state={server.state}
+          atualizar={atualizar}
+          key={server.id}
+        />
       )}
     </Ferramenta>
   );

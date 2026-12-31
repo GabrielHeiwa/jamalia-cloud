@@ -1,3 +1,4 @@
+import type { Backup } from "./backups";
 import { ApiError, request } from "./http";
 
 // Tipos copiados do contrato (docs/api/openapi.yaml, rascunho e revisões).
@@ -77,6 +78,12 @@ export interface Revisions {
 export interface Published {
   revision: RevisionSummary;
   applied: "next_start" | "live" | "restarted" | "reinstalling";
+  /** O backup do mundo feito antes de publicar ou de voltar (E2-04). */
+  backup?: Backup;
+}
+/** Voltar traz também os backups prontos da revisão de destino (E2-05). */
+export interface Reverted extends Published {
+  backups?: Backup[];
 }
 
 export function revisoes(id: string) {
@@ -91,7 +98,7 @@ export function revisoes(id: string) {
     get: (n: number) => request<RevisionSummary & { config: ServerConfig }>(`${base}/revisions/${n}`),
     diff: (n: number) => request<Preview>(`${base}/revisions/${n}/diff`),
     restore: (n: number, body: { baseRevision: number; version: string; confirmDowngrade: boolean }) =>
-      request<Published>(`${base}/revisions/${n}/restore`, { method: "POST", body }),
+      request<Reverted>(`${base}/revisions/${n}/restore`, { method: "POST", body }),
     /** `revision` é a pendente que a tela mostra; `version`, a da prévia de um 409 que o dono confirmou. */
     apply: (body: { revision: number; version?: string }) =>
       request<Published>(`${base}/revisions/apply`, { method: "POST", body }),
