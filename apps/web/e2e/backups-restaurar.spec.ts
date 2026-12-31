@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { backup, backupsFalsos } from "./backups";
-import { abrir, fotos } from "./servidor";
+import { abrir, fotos, id } from "./servidor";
 
 // E2-05, E2-08 e G-06: restaurar e apagar um backup só depois de o dono digitar o nome do servidor.
 const linha = (page: Page, texto: string) => page.getByTestId("backup").filter({ hasText: texto });
@@ -88,6 +88,32 @@ test("restaurar: confirma com o nome, mostra Restaurando e no fim oferece ligar"
   expect(falso.mudancas).toEqual([
     { metodo: "restore", backup: expect.any(String), confirm: "Vale do Cedro" },
   ]);
+});
+
+test("restauração pedida em outra tela: a aba Backups também avisa o fim e oferece ligar", async ({
+  page,
+}) => {
+  await abrir(page);
+  const b = backup({ revision: 2, note: "de fora" });
+  await backupsFalsos(page, { lista: [backup({ revision: 1 }), b], restauro: 2500 });
+  // Como a pergunta da volta de revisão faz: o pedido sai antes de a aba Backups abrir.
+  await page.evaluate(
+    (url) =>
+      fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ confirm: "Vale do Cedro" }),
+      }),
+    `/api/v1/servers/${id}/backups/${b.id}/restore`,
+  );
+  await aba(page);
+  await expect(linha(page, "de fora")).toContainText("Restaurando");
+  const fim = page.getByRole("status").filter({
+    hasText: /^Pronto: o mundo voltou a ser o do backup de .* \(revisão 2\)\. O servidor ficou desligado\./,
+  });
+  await expect(fim).toBeVisible({ timeout: 10_000 });
+  await expect(fim.getByRole("button", { name: "Ligar o servidor" })).toBeVisible();
+  await expect(linha(page, "de fora")).toContainText("Pronto");
 });
 
 test("backup de outra versão do jogo: a tela sugere voltar para a revisão dele", async ({ page }) => {
