@@ -3,8 +3,8 @@ info:
   title: Jamalia Cloud API
   version: 0.1.0
   description: |
-    Contrato da etapa 1 (jogável) e das revisões da etapa 2 (rascunho, publicar e
-    voltar). Cada rota diz em `x-status` se já está `implementado` ou `planejado`.
+    Contrato da etapa 1 (jogável) e da etapa 2: revisões (rascunho, publicar e voltar) e
+    backups do mundo. Cada rota diz em `x-status` se já está `implementado` ou `planejado`.
 
     Regras gerais:
     - Autenticação por cookie `jamalia_session` (HttpOnly, SameSite=Strict, Secure),
@@ -153,6 +153,7 @@ paths:
                 wingsPort: { $ref: "#/components/schemas/Port" }
                 sftpPort: { $ref: "#/components/schemas/Port" }
                 dataDir: { type: string, maxLength: 200, pattern: "^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+/?$", description: "Pasta de dados do Wings, caminho absoluto sem `..` nem pasta oculta", examples: [/home/jamalia/jamalia-wings] }
+                backupDir: { $ref: "#/components/schemas/BackupDir" }
       responses:
         "201":
           description: Máquina cadastrada, ainda `offline` até o Wings subir
@@ -193,6 +194,50 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/MachineSetupUnavailable" }
+  /machines/{machineId}/backup-dir:
+    parameters: [{ $ref: "#/components/parameters/MachineId" }]
+    put:
+      tags: [Máquinas, Backups]
+      operationId: setBackupDir
+      summary: Escolhe a pasta dos backups desta máquina (E2-09)
+      description: |
+        Os backups ficam fora do git das revisões, numa pasta da máquina (E2-09). Sem escolha,
+        vale `<dataDir>/backups`. `null` volta ao padrão.
+
+        Responde com o `config.yml` novo (com o token, `cache-control: no-store`). A pasta só
+        passa a valer quando o dono troca o `config.yml` do Wings, monta a pasta no Wings
+        (`JAMALIA_BACKUP_DIR` no Compose, com o mesmo caminho dentro e fora) e reinicia o
+        Wings. Os backups que já existem continuam na pasta antiga: a tela avisa que é preciso
+        mover os arquivos `.tar.gz` para a pasta nova antes de reiniciar, senão eles aparecem
+        na lista mas não restauram (`backup_sumiu`). A API não move arquivos.
+        Recusa com 409 `backup_em_andamento` enquanto um backup ou uma restauração desta
+        máquina não terminou.
+      x-status: planejado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [backupDir]
+              properties: { backupDir: { $ref: "#/components/schemas/BackupDir" } }
+      responses:
+        "200":
+          description: Pasta gravada; falta trocar o `config.yml` e reiniciar o Wings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [machine, wingsConfig]
+                properties:
+                  machine: { $ref: "#/components/schemas/Machine" }
+                  wingsConfig: { type: string, description: "Conteúdo do `config.yml` do Wings, com o token" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`backup_em_andamento`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { $ref: "#/components/responses/MachineSetupUnavailable" }
   /machines/{machineId}/free-port:
     parameters: [{ $ref: "#/components/parameters/MachineId" }]
@@ -322,7 +367,8 @@ paths:
       summary: Apaga o servidor, com o mundo e os arquivos (G-06)
       description: |
         Sem volta: remove o servidor da máquina, com o mundo, os arquivos e a porta reservada.
-        Se estiver ligado, é desligado antes. Confirmação (G-06): a tela pede ao dono que
+        Se estiver ligado, é desligado antes. Os backups dele saem junto (os arquivos na pasta
+        de backups e a lista); a tela avisa isso na confirmação. Confirmação (G-06): a tela pede ao dono que
         digite o nome do servidor e manda esse nome em `confirm`; a API confere de novo e
         recusa com `confirmacao_invalida` se não for igual. Sem `confirm`, nada é apagado.
       x-status: implementado
@@ -342,7 +388,8 @@ paths:
       description: |
         Responde logo; a mudança de estado chega pelo console (`type: state`).
         `stop` salva o mundo pelo comando do jogo antes de desligar.
-        Sem o aceite da EULA, só `stop` é aceito.
+        Sem o aceite da EULA, só `stop` é aceito. Durante a restauração de um backup, nada é
+        aceito (409 `restauracao_em_andamento`, parte planejada com os backups).
       x-status: implementado
       requestBody:
         required: true
@@ -354,7 +401,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "`servidor_instalando`, `instalacao_falhou` ou `eula_pendente` (aceite a EULA antes de ligar)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`servidor_instalando`, `instalacao_falhou`, `eula_pendente` (aceite a EULA antes de ligar) ou `restauracao_em_andamento`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { $ref: "#/components/responses/MachineUnavailable" }
   /servers/{serverId}/eula:
     parameters: [{ $ref: "#/components/parameters/ServerId" }]
@@ -709,6 +756,11 @@ paths:
         novo, por exemplo), a API refaz o git a partir das revisões do banco antes de gravar a
         nova; se não conseguir, ou se o git tiver outro histórico que não bate com o banco,
         recusa com o mesmo 503 e não cria nada.
+
+        Backup antes de publicar (E2-07, `x-status` da parte: planejado): depois de conferir a
+        prévia e antes de criar a revisão, a API faz um backup `publish` do mundo e espera ele
+        terminar (até `BACKUP_WAIT_SECONDS`, padrão 600). Se o backup falhar ou passar do
+        tempo, não cria nem aplica nada: 502 `backup_falhou`. O backup feito vem em `backup`.
       x-status: implementado
       requestBody:
         required: true
@@ -718,8 +770,8 @@ paths:
         "400": { description: "`dados_invalidos` (por exemplo, nota com caractere de controle)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "`sem_rascunho`, `sem_mudancas`, `revisao_desatualizada`, `previa_desatualizada` (com a prévia nova em `preview`), `versao_mais_antiga` (falta `confirmDowngrade`), `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/StalePreview" } } } }
-        "502": { description: "`maquina_indisponivel` (nada foi criado) ou `revisao_nao_aplicada` (criada, falta aplicar)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`sem_rascunho`, `sem_mudancas`, `revisao_desatualizada`, `previa_desatualizada` (com a prévia nova em `preview`), `versao_mais_antiga` (falta `confirmDowngrade`), `memoria_insuficiente`, `servidor_instalando`, `backup_em_andamento` ou `restauracao_em_andamento`", content: { application/json: { schema: { $ref: "#/components/schemas/StalePreview" } } } }
+        "502": { description: "`maquina_indisponivel` (nada foi criado), `backup_falhou` (nada foi criado) ou `revisao_nao_aplicada` (criada, falta aplicar)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { $ref: "#/components/responses/HistoryUnavailable" }
   /servers/{serverId}/revisions:
     parameters: [{ $ref: "#/components/parameters/ServerId" }]
@@ -848,20 +900,204 @@ paths:
         (inclusive que não sobrou chave de uma tentativa que falhou), e `restarted` só vem
         depois de o servidor reiniciar de verdade.
 
-        Ainda não existe: o backup do mundo antes de voltar (E2-04) e a pergunta se o dono
-        também quer restaurar um backup (E2-05). Os dois chegam com a parte de backups.
+        Backup antes de voltar (E2-04, `x-status` da parte: planejado): depois de conferir a
+        prévia e antes de criar a revisão, a API faz um backup `before_revert` do mundo e
+        espera ele terminar, como no publicar (502 `backup_falhou` sem criar nada). O backup
+        feito vem em `backup`.
+
+        Voltar não muda o mundo (E2-05). A resposta traz em `backups` os backups prontos com a
+        etiqueta da revisão de destino (`revision` igual ao número dela), do mais novo para o
+        mais antigo. Se a lista não estiver vazia, a tela pergunta se o dono também quer
+        restaurar um deles; se ele quiser, a tela chama
+        `POST /servers/{serverId}/backups/{backupId}/restore`, com a confirmação de lá.
       x-status: implementado
       requestBody:
         required: true
         content: { application/json: { schema: { type: object, required: [baseRevision, version], properties: { baseRevision: { type: integer }, version: { type: string, description: "A `version` da prévia que o dono viu" }, confirmDowngrade: { type: boolean } } } } }
       responses:
-        "201": { description: Revisão criada e aplicada, content: { application/json: { schema: { $ref: "#/components/schemas/Published" } } } }
+        "201":
+          description: Revisão criada e aplicada
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Published"
+                  - type: object
+                    properties:
+                      backups:
+                        type: array
+                        x-status: planejado
+                        description: "Backups prontos feitos na revisão de destino, para a pergunta do E2-05"
+                        items: { $ref: "#/components/schemas/Backup" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "`sem_mudancas` (já é igual à atual), `revisao_desatualizada`, `previa_desatualizada` (com a prévia nova em `preview`), `versao_mais_antiga`, `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/StalePreview" } } } }
-        "502": { description: "`maquina_indisponivel` ou `revisao_nao_aplicada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`sem_mudancas` (já é igual à atual), `revisao_desatualizada`, `previa_desatualizada` (com a prévia nova em `preview`), `versao_mais_antiga`, `memoria_insuficiente`, `servidor_instalando`, `backup_em_andamento` ou `restauracao_em_andamento`", content: { application/json: { schema: { $ref: "#/components/schemas/StalePreview" } } } }
+        "502": { description: "`maquina_indisponivel`, `backup_falhou` (nada foi criado) ou `revisao_nao_aplicada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { $ref: "#/components/responses/HistoryUnavailable" }
+  /servers/{serverId}/backups:
+    parameters: [{ $ref: "#/components/parameters/ServerId" }]
+    get:
+      tags: [Backups]
+      operationId: listBackups
+      summary: Backups do mundo, do mais novo para o mais antigo (E2-06, E2-07)
+      description: |
+        Os backups ficam fora do git das revisões, na pasta de backups da máquina (E2-09), e
+        cada um tem a etiqueta da revisão aplicada quando foi feito (`revision`). A tela pode
+        consultar a cada poucos segundos enquanto houver um backup `creating` ou uma
+        restauração em andamento (`restoring`).
+
+        Quantos ficam (E2-07, E2-08), contados por servidor e só entre os prontos:
+        - `daily`: os 7 mais novos. O primeiro diário de cada semana (segunda a domingo) é
+          também semanal (`weekly: true`) e fica enquanto estiver entre os 4 semanais mais
+          novos, mesmo fora dos 7 diários.
+        - `publish`: os 10 mais novos. `before_revert`: os 10 mais novos.
+        - `manual`: nunca sai sozinho; só quando o dono apaga.
+        Um backup automático que falhou sai quando outro do mesmo tipo fica pronto.
+      x-status: planejado
+      responses:
+        "200":
+          description: Backups
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [backups, restoring, directory, dailyHour, retention]
+                properties:
+                  backups: { type: array, items: { $ref: "#/components/schemas/Backup" } }
+                  restoring: { type: [string, "null"], format: uuid, description: "Backup sendo restaurado agora; `null` se nenhum" }
+                  directory: { type: string, description: "Pasta de backups em uso na máquina (a escolhida ou `<dataDir>/backups`)" }
+                  dailyHour: { type: integer, minimum: 0, maximum: 23, description: "Hora do backup diário, no fuso da API (`BACKUP_DAILY_HOUR`, padrão 4)" }
+                  retention:
+                    type: object
+                    required: [daily, weekly, publish, before_revert]
+                    properties:
+                      daily: { type: integer, const: 7 }
+                      weekly: { type: integer, const: 4 }
+                      publish: { type: integer, const: 10 }
+                      before_revert: { type: integer, const: 10 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
+    post:
+      tags: [Backups]
+      operationId: createBackup
+      summary: Faz um backup manual agora (E2-08)
+      description: |
+        O backup manual só sai quando o dono apaga. Um backup por vez em cada servidor.
+
+        Com o servidor ligado, a API pausa a gravação do jogo antes da cópia, para o mundo
+        não sair pela metade: manda `save-off` e `save-all flush` no console e espera o jogo
+        dizer que salvou (até 60 s). Se não vier, responde 502 `gravacao_nao_pausada`, liga a
+        gravação de novo (`save-on`) e o backup fica `failed`. A gravação volta (`save-on`)
+        quando o Wings termina a cópia, com sucesso ou não. Desligado, copia direto.
+
+        Responde 202 com o backup `creating`: a cópia continua no Wings, que avisa o painel
+        ao terminar (rota interna do Wings, com o token da máquina, fora deste contrato). Se o
+        aviso não chegar em 60 min, o backup vira `failed` com `sem_resposta` e a gravação
+        volta.
+      x-status: planejado
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, maxLength: 200, description: "Nota curta do dono, sem quebra de linha nem caractere de controle" }
+      responses:
+        "202": { description: Backup começou, content: { application/json: { schema: { $ref: "#/components/schemas/Backup" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`servidor_instalando`, `backup_em_andamento` ou `restauracao_em_andamento`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "`maquina_indisponivel` ou `gravacao_nao_pausada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /servers/{serverId}/backups/{backupId}:
+    parameters:
+      - { $ref: "#/components/parameters/ServerId" }
+      - { $ref: "#/components/parameters/BackupId" }
+    get:
+      tags: [Backups]
+      operationId: getBackup
+      summary: Um backup, para acompanhar a cópia ou a restauração
+      x-status: planejado
+      responses:
+        "200": { description: Backup, content: { application/json: { schema: { $ref: "#/components/schemas/Backup" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Backups]
+      operationId: deleteBackup
+      summary: Apaga um backup (E2-08, G-06)
+      description: |
+        Sem volta: apaga o arquivo na máquina e tira da lista. Vale para qualquer tipo.
+        Confirmação (G-06): a tela pede ao dono que digite o nome do servidor e manda em
+        `confirm`; a API confere e recusa com 422 `confirmacao_invalida` se não for igual.
+        Se o arquivo já não existir na máquina, o backup sai da lista do mesmo jeito. Se a
+        máquina não responder, nada é apagado (502).
+      x-status: planejado
+      parameters: [{ name: confirm, in: query, required: true, description: Nome exato do servidor, schema: { type: string } }]
+      responses:
+        "204": { description: Backup apagado }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`backup_em_andamento` (ainda copiando) ou `restauracao_em_andamento` (sendo restaurado)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`confirmacao_invalida`: o nome não confere", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
+  /servers/{serverId}/backups/{backupId}/restore:
+    parameters:
+      - { $ref: "#/components/parameters/ServerId" }
+      - { $ref: "#/components/parameters/BackupId" }
+    post:
+      tags: [Backups]
+      operationId: restoreBackup
+      summary: Restaura o mundo deste backup (E2-05, G-06)
+      description: |
+        Sem volta: troca todos os arquivos do servidor pelos do backup (o que foi criado
+        depois do backup some). Confirmação (G-06): a tela pede ao dono que digite o nome do
+        servidor e manda em `confirm`; a API confere e recusa com 422 `confirmacao_invalida`.
+
+        Se estiver ligado, a API desliga o servidor antes (o jogo salva ao desligar). O Wings
+        confere o arquivo antes de apagar qualquer coisa. Ao terminar, a API grava de novo o
+        `server.properties` da revisão aplicada (as senhas e as configurações seguem o painel,
+        não o backup) e o servidor fica desligado; a tela oferece ligar. Enquanto restaura,
+        ligar, publicar, voltar e outro backup respondem 409 `restauracao_em_andamento`.
+
+        O backup precisa ser do mesmo programa do servidor (versão e build do Paper) da
+        revisão aplicada; se não for, 409 `versao_diferente` com o número da revisão do backup
+        em `revision`: a tela sugere voltar para ela antes (E2-05).
+
+        Responde 202 com o backup e `lastRestore.status: restoring`; acompanhe por
+        `GET .../backups/{backupId}`. Se o arquivo não existir mais na máquina, 409
+        `backup_sumiu`.
+      x-status: planejado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirm]
+              properties: { confirm: { type: string, description: Nome exato do servidor } }
+      responses:
+        "202": { description: Restauração começou, content: { application/json: { schema: { $ref: "#/components/schemas/Backup" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`backup_indisponivel` (não está pronto), `backup_sumiu`, `versao_diferente` (com `revision`), `servidor_instalando`, `backup_em_andamento` ou `restauracao_em_andamento`"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - type: object
+                    properties: { revision: { type: [integer, "null"], description: "Só em `versao_diferente`: a revisão do backup" } }
+        "422": { description: "`confirmacao_invalida`: o nome não confere", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/MachineUnavailable" }
 components:
   securitySchemes:
     sessionCookie: { type: apiKey, in: cookie, name: jamalia_session }
@@ -870,6 +1106,7 @@ components:
     ServerId: { name: serverId, in: path, required: true, schema: { type: string, format: uuid } }
     FilePath: { name: path, in: query, required: true, schema: { type: string, examples: [server.properties] } }
     RevisionNumber: { name: number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    BackupId: { name: backupId, in: path, required: true, schema: { type: string, format: uuid } }
   responses:
     UserWithSession:
       description: Sessão aberta; o cookie `jamalia_session` vem no `set-cookie`
@@ -914,6 +1151,13 @@ components:
         wingsPort: { type: integer, examples: [8140] }
         sftpPort: { type: integer, examples: [2022] }
         dataDir: { type: string, description: Pasta de dados do Wings na máquina }
+        backupDir: { type: [string, "null"], x-status: planejado, description: "Pasta de backups escolhida (E2-09); `null`: `<dataDir>/backups`" }
+    BackupDir:
+      type: [string, "null"]
+      maxLength: 200
+      pattern: "^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+/?$"
+      description: "Pasta dos backups na máquina (E2-09), caminho absoluto sem `..` nem pasta oculta; `null` ou ausente: `<dataDir>/backups`"
+      examples: [/srv/jamalia-backups]
     Server:
       type: object
       required: [id, name, machineId, minecraftVersion, memoryMb, port, state]
@@ -1143,3 +1387,45 @@ components:
             ligou de novo com a configuração nova (a API confere antes de responder).
             `reinstalling`: trocando o jar; o estado vai para `installing` e volta sozinho
             (liga de novo se estava ligado).
+        backup:
+          x-status: planejado
+          description: "O backup feito antes de criar a revisão: `publish` ao publicar, `before_revert` ao voltar. Não vem em aplicar de novo"
+          allOf: [{ $ref: "#/components/schemas/Backup" }]
+    Backup:
+      type: object
+      x-status: planejado
+      required: [id, kind, weekly, status, failure, revision, minecraftVersion, paperBuild, sizeBytes, checksum, savePaused, note, createdAt, finishedAt, lastRestore]
+      properties:
+        id: { type: string, format: uuid }
+        kind:
+          type: string
+          enum: [daily, publish, before_revert, manual]
+          description: |
+            `daily`: automático, todo dia. `publish`: antes de publicar. `before_revert`: antes
+            de voltar para uma revisão. `manual`: pedido pelo dono, só sai quando ele apaga.
+        weekly: { type: boolean, description: "Só em `daily`: o primeiro da semana, que conta também entre os 4 semanais" }
+        status:
+          type: string
+          enum: [creating, ready, failed]
+          description: "`creating`: o Wings está copiando. `ready`: pronto para restaurar. `failed`: não serve"
+        failure:
+          type: [string, "null"]
+          enum: [gravacao_nao_pausada, maquina_indisponivel, copia_falhou, sem_resposta, null]
+          description: "Só em `failed`: por que falhou"
+        revision: { type: [integer, "null"], description: "Etiqueta (E2-06): a revisão aplicada no servidor quando o backup foi feito" }
+        minecraftVersion: { type: string, description: Versão do Minecraft do servidor no backup, examples: ["1.21.4"] }
+        paperBuild: { type: integer, description: Build do Paper do servidor no backup }
+        sizeBytes: { type: [integer, "null"], description: "Tamanho do arquivo; `null` até ficar pronto" }
+        checksum: { type: [string, "null"], description: "Soma do arquivo informada pelo Wings, com o tipo na frente", examples: ["sha1:2fd4e1c67a2d28fced849ee1bb76e7391b93eb12"] }
+        savePaused: { type: boolean, description: "`true`: o servidor estava ligado e a gravação do jogo ficou pausada durante a cópia" }
+        note: { type: [string, "null"], maxLength: 200 }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time, description: Quando a cópia terminou ou falhou }
+        lastRestore:
+          type: [object, "null"]
+          description: "A última restauração deste backup; `null` se nunca foi restaurado"
+          required: [status, startedAt, finishedAt]
+          properties:
+            status: { type: string, enum: [restoring, done, failed] }
+            startedAt: { type: string, format: date-time }
+            finishedAt: { type: [string, "null"], format: date-time }
