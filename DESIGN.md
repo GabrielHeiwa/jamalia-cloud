@@ -154,3 +154,7 @@ Em Revisões, a tabela mostra número, data, autor e o que mudou; a revisão que
 ## Máquinas
 
 O detalhe repete o padrão do servidor: caminho, título com estado e painel de detalhes. Depois do cadastro, a tela vira uma lista numerada de passos, com o comando em mono num chip canvas. Baixar o `config.yml` é um botão; o arquivo nunca aparece na tela.
+
+## Backups
+
+Aba própria dentro do servidor, depois de Revisões. O texto de cima diz em que pasta da máquina eles ficam (em mono) e quantos de cada tipo ficam. Fazer backup agora é a ação principal, com uma nota opcional ao lado; enquanto uma cópia corre, o botão vira Fazendo backup… e fica travado, porque é um por vez. A tabela vem do mais novo para o mais antigo: data em negrito com a nota abaixo, revisão com a versão do Minecraft abaixo, tipo (Diário, Diário e semanal, Antes de publicar, Antes de voltar, Manual), tamanho e estado pela The Estado Rule (Copiando e Restaurando em âmbar, Pronto em verde, Falhou em vermelho com o motivo abaixo). A lista se atualiza sozinha: a cada 3 s enquanto algo corre, a cada 30 s no resto.

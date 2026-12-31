@@ -1,0 +1,37 @@
+.texto {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 72ch;
+}
+
+/* A nota ocupa o espaço que sobra e o botão fica na linha do campo; no celular, um embaixo do outro. */
+.criar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.criar > :first-child {
+  flex: 1 1 18rem;
+}
+
+/* Texto principal e, abaixo, o detalhe em ink-2. Nota longa quebra linha: nunca alarga a página. */
+.celula {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.celula .muted {
+  font-size: var(--text-sm);
+}
+
+/* No celular o rótulo fica à esquerda e o valor à direita, alinhado ao fim. */
+@media (max-width: 760px) {
+  td[data-label] > .celula {
+    justify-items: end;
+    text-align: end;
+  }
+}

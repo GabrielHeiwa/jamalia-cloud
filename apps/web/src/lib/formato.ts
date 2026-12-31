@@ -7,6 +7,17 @@ export function memoria(mb: number): string {
   return mb >= 1024 ? `${numero.format(mb / 1024)} GB` : `${numero.format(mb)} MB`;
 }
 
+/** Tamanho de arquivo: 512 → "512 B"; 1536 → "1,5 KB"; 1288490189 → "1,2 GB". */
+export function tamanho(bytes: number): string {
+  const unidades = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (bytes >= 1024 && i < unidades.length - 1) {
+    bytes /= 1024;
+    i++;
+  }
+  return `${numero.format(bytes)} ${unidades[i]}`;
+}
+
 const inteiro = new Intl.NumberFormat("pt-BR");
 /** Valor exato, sempre em MiB: 1024 → "1.024 MiB (1 GB)"; 1025 → "1.025 MiB". GB só quando é inteiro. */
 export const mibExato = (mb: number) =>
