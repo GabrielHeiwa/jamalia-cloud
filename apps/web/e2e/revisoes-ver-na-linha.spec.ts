@@ -33,9 +33,11 @@ async function naBeiraDeBaixo(page: Page, n: number) {
   await expect(ver(page, n)).toBeInViewport({ ratio: 1 });
 }
 
-/** O título inteiro na tela e fora de baixo da barra do topo, que fica presa em cima. */
+/** A linha clicada (com o Fechar) e o título da configuração inteiros na tela e abaixo da barra do topo. */
 async function tituloAVista(page: Page, n: number) {
   await expect(titulo(page, n)).toBeVisible();
+  // Com a configuração aberta, a linha dela também tem o texto "Revisão N"; a da revisão vem antes.
+  const daRevisao = linha(page, n).first();
   // A rolagem é suave: mede só depois que ela para, senão pega o título no meio do caminho.
   await expect
     .poll(async () => {
@@ -44,10 +46,12 @@ async function tituloAVista(page: Page, n: number) {
       return antes === (await page.evaluate(() => window.scrollY));
     })
     .toBe(true);
-  await expect(titulo(page, n)).toBeInViewport({ ratio: 1 });
   const barra = await page.getByRole("banner").boundingBox();
-  const caixa = await titulo(page, n).boundingBox();
-  expect(caixa?.y ?? 0).toBeGreaterThanOrEqual((barra?.y ?? 0) + (barra?.height ?? 0));
+  const fimDaBarra = (barra?.y ?? 0) + (barra?.height ?? 0);
+  for (const alvo of [daRevisao, titulo(page, n)]) {
+    await expect(alvo).toBeInViewport({ ratio: 1 });
+    expect((await alvo.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(fimDaBarra);
+  }
 }
 
 test("Ver abre a configuração logo abaixo da linha, sem sair da tela, e Fechar esconde", async ({ page }) => {

@@ -30,9 +30,11 @@
   background: var(--accent-soft);
 }
 
+/* Ao rolar até a linha aberta, desconta a barra do topo, que fica presa na tela (56px em painel.module.css). */
 .linha.linha[aria-current] {
   border-bottom: 0;
   background: var(--accent-soft);
+  scroll-margin-top: calc(56px + var(--space-2));
 }
 
 .detalhe.detalhe:hover,
@@ -62,9 +64,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  /* Em cima, desconta a barra do topo, que fica presa na tela (56px em painel.module.css): quando a
-     configuração é mais alta que a tela, como no celular, o título não fica escondido atrás dela. */
-  scroll-margin-block: calc(56px + var(--space-4)) var(--space-4);
+  scroll-margin-block-end: var(--space-4);
 }
 
 .config {

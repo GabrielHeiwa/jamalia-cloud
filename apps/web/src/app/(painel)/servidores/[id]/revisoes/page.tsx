@@ -79,11 +79,21 @@ function Revisoes({
   const vezLeitura = useRef(0);
   // Ver abre a configuração logo abaixo da linha. Se ela ficar fora da tela (linha perto do fim da
   // janela, celular), a página rola só o necessário. Só ao abrir: a atualização a cada 5 s não rola nada.
+  // Se a linha e a configuração não cabem juntas na tela, a linha (com o Fechar) vai para o topo, logo
+  // abaixo da barra, e a configuração começa em seguida.
   const detalhe = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (aberta === undefined) return;
-    const suave = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    detalhe.current?.scrollIntoView({ block: "nearest", behavior: suave ? "smooth" : "auto" });
+    const caixa = detalhe.current;
+    const linha = caixa?.closest("tr")?.previousElementSibling;
+    if (!caixa || !(linha instanceof HTMLElement)) return;
+    const altura = caixa.getBoundingClientRect().bottom - linha.getBoundingClientRect().top;
+    const margens =
+      Number.parseFloat(getComputedStyle(linha).scrollMarginTop) +
+      Number.parseFloat(getComputedStyle(caixa).scrollMarginBottom);
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    if (altura + margens <= window.innerHeight) caixa.scrollIntoView({ block: "nearest", behavior });
+    else linha.scrollIntoView({ block: "start", behavior });
   }, [aberta]);
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!dados) return <span className="skeleton" aria-busy="true" />;
