@@ -1,4 +1,4 @@
-import { request } from "./http";
+import { ApiError, request } from "./http";
 
 // Tipos copiados do contrato (docs/api/openapi.yaml, rascunho e revisões).
 export interface ServerConfig {
@@ -51,6 +51,12 @@ export interface DraftInput {
   /** Texto define, null apaga, a que não vier fica como está. */
   secrets: Record<string, string | null>;
 }
+
+/** 409 `previa_desatualizada` traz a prévia de agora (StalePreview), lida também do disco da máquina. */
+export const previaNova = (err: unknown) =>
+  err instanceof ApiError && err.code === "previa_desatualizada"
+    ? (err.body as { preview?: Preview & { baseRevision: number } } | undefined)?.preview
+    : undefined;
 
 /** Igual à API: chave com password, passwd, secret ou token é senha. */
 export const ehSenha = (key: string) => /password|passwd|secret|token/i.test(key);

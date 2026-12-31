@@ -9,10 +9,15 @@
       "includes": [
         "apps/api/test/reconstruir-antes.test.ts",
         "apps/api/test/rodada3.test.ts",
-        "apps/api/test/rodada4.test.ts"
+        "apps/api/test/rodada4.test.ts",
+        "apps/web/e2e/unidade.spec.ts"
       ],
       "formatter": { "enabled": false },
       "assist": { "actions": { "source": { "organizeImports": "off" } } }
+    },
+    {
+      "includes": ["apps/web/e2e/revisoes.spec.ts"],
+      "formatter": { "enabled": false }
     }
   ]
 }

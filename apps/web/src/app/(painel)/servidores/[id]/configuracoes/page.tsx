@@ -5,11 +5,11 @@ import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import { ApiError, api, type MinecraftVersion } from "@/lib/api";
-import { type Draft, type DraftInput, ehSenha, revisoes } from "@/lib/api/revisoes";
-import { haQuanto, memoria } from "@/lib/formato";
+import { type Draft, type DraftInput, ehSenha, type Preview, previaNova, revisoes } from "@/lib/api/revisoes";
+import { haQuanto, mibExato } from "@/lib/formato";
 import { useResource } from "@/lib/use-resource";
 import { Ferramenta } from "../ferramenta";
-import { APLICADO, ConfirmarMudancas } from "../mudancas";
+import { APLICADO, ConfirmarMudancas, efeitoMudou } from "../mudancas";
 import styles from "../servidor.module.css";
 import css from "./configuracoes.module.css";
 
@@ -93,7 +93,7 @@ function Formulario({
           >
             {opcoes(MEMORIAS, c.memoryMb).map((mb) => (
               <option key={mb} value={mb}>
-                {memoria(Number(mb))}
+                {mibExato(Number(mb))}
               </option>
             ))}
           </select>
@@ -231,6 +231,8 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
     useCallback(() => Promise.all([r.draft(), api.listVersions(), r.list().catch(() => null)]), [r]),
   );
   const [aberto, setAberto] = useState(false);
+  // A prévia que veio no 409 (o efeito mudou, por exemplo pelo arquivo da máquina): a janela confirma esta.
+  const [nova, setNova] = useState<Preview & { baseRevision: number }>();
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
   // A revisão foi publicada, mas não chegou ao servidor: o caminho é aplicar de novo em Revisões.
@@ -275,7 +277,10 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
             type="button"
             className="btn btn-primary"
             disabled={!draft.changes.length}
-            onClick={() => setAberto(true)}
+            onClick={() => {
+              setNova(undefined);
+              setAberto(true);
+            }}
           >
             Publicar
           </button>
@@ -325,15 +330,19 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
       <ConfirmarMudancas
         open={aberto}
         title="Publicar o rascunho?"
-        comparison={draft}
+        comparison={nova ?? draft}
         confirmLabel="Publicar"
         withNote
-        onClose={() => setAberto(false)}
+        onClose={() => {
+          setAberto(false);
+          setNova(undefined);
+        }}
         onConfirm={async (confirmDowngrade, note) => {
+          const previa = nova ?? draft;
           try {
             const p = await r.publish({
-              baseRevision: draft.baseRevision,
-              version: draft.version,
+              baseRevision: previa.baseRevision,
+              version: previa.version,
               confirmDowngrade,
               note: note || undefined,
             });
@@ -341,6 +350,15 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
             avisar("");
             setAberto(false);
           } catch (err) {
+            // O efeito mudou e a API mandou a prévia de agora: a janela mostra esta e pede de novo.
+            const agora = previaNova(err);
+            if (agora) {
+              setNova(agora);
+              throw new Error(
+                `Algo mudou depois que você abriu esta janela.${efeitoMudou(previa.needs, agora.needs)} Confira a prévia nova e publique de novo.`,
+              );
+            }
+            setNova(undefined);
             // A prévia mudou (outra gravação ou outra revisão): a janela fica aberta com a nova.
             if (err instanceof ApiError && DESATUALIZADA.has(err.code))
               throw new Error(
