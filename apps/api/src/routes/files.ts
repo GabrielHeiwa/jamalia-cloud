@@ -6,6 +6,7 @@ import { Type } from "@sinclair/typebox";
 import type { FastifyReply } from "fastify";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
+import { maskSecrets } from "../revisions/properties.js";
 import { requireUser } from "./auth.js";
 import { apiError, ErrorBody } from "./errors.js";
 import { serverCalls } from "./server-calls.js";
@@ -26,6 +27,11 @@ const FileEntry = Type.Object({
   size: Type.Integer(),
   modifiedAt: Type.Optional(Type.String()),
   editable: Type.Boolean(),
+});
+const ManagedFile = Type.Object({
+  path: Type.String(),
+  editIn: Type.Literal("settings"),
+  message: Type.String(),
 });
 const Errors = {
   400: ErrorBody,
@@ -64,6 +70,15 @@ function textOf(bytes: Uint8Array): string | null {
   }
 }
 
+// O server.properties da raiz vem das revisões: o editor só lê, e as senhas ficam escondidas.
+const PROPERTIES = "server.properties";
+const MANAGED = {
+  path: `/${PROPERTIES}`,
+  editIn: "settings" as const,
+  message: "Edite pelas Configurações do servidor.",
+};
+const managed = (reply: FastifyReply) => apiError(reply, 409, "arquivo_gerenciado", MANAGED.message);
+
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 const query = (file: string, extra: Record<string, string> = {}) =>
   new URLSearchParams({ file: `/${file}`, ...extra });
@@ -93,7 +108,14 @@ export const fileRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> =
       schema: {
         params: Params,
         querystring: Type.Object({ path: Type.String({ default: "/", maxLength: 1024 }) }),
-        response: { 200: Type.Object({ path: Type.String(), entries: Type.Array(FileEntry) }), ...Errors },
+        response: {
+          200: Type.Object({
+            path: Type.String(),
+            entries: Type.Array(FileEntry),
+            managed: Type.Array(ManagedFile),
+          }),
+          ...Errors,
+        },
       },
     },
     async (request, reply) => {
@@ -114,7 +136,8 @@ export const fileRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> =
         entries.sort((a, b) =>
           a.type === b.type ? a.name.localeCompare(b.name) : a.type === "directory" ? -1 : 1,
         );
-        return { path: dir || "/", entries };
+        const hasProperties = !dir && entries.some((entry) => entry.path === PROPERTIES);
+        return { path: dir || "/", entries, managed: hasProperties ? [MANAGED] : [] };
       });
     },
   );
@@ -137,7 +160,7 @@ export const fileRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> =
         if (text === null) {
           return apiError(reply, 415, "arquivo_binario", "Este arquivo não é texto. Use Baixar.");
         }
-        return reply.type("text/plain; charset=utf-8").send(text);
+        return reply.type("text/plain; charset=utf-8").send(file === PROPERTIES ? maskSecrets(text) : text);
       });
     },
   );
@@ -157,6 +180,7 @@ export const fileRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> =
       const file = cleanPath(request.query.path);
       if (!file) return badPath(reply);
       return withServer(reply, request.params.serverId, async (call) => {
+        if (file === PROPERTIES) return managed(reply);
         await call(`/files/write?${query(file)}`, {
           method: "POST",
           body: request.body,
@@ -204,6 +228,7 @@ export const fileRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> =
       if (problem === "grande") return apiError(reply, 413, "envio_grande", "Envie até 100 MiB por vez.");
       if (!files.length) return apiError(reply, 400, "sem_arquivos", "Escolha ao menos um arquivo.");
       return withServer(reply, request.params.serverId, async (call) => {
+        if (files.some(({ name }) => join(dir, name) === PROPERTIES)) return managed(reply);
         for (const { name, data } of files) {
           await call(`/files/write?${query(join(dir, name))}`, {
             method: "POST",
@@ -242,6 +267,12 @@ export const fileRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> =
             "content-disposition",
             `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
           );
+        if (file === PROPERTIES) {
+          // Baixar não pode mostrar o que o editor esconde.
+          const text = Buffer.from(await response.arrayBuffer()).toString("utf8");
+          const masked = Buffer.from(maskSecrets(text));
+          return reply.header("content-length", masked.length).send(masked);
+        }
         const length = response.headers.get("content-length");
         if (length) reply.header("content-length", length);
         return reply.send(response.body ? Readable.fromWeb(response.body as ReadableStream) : "");

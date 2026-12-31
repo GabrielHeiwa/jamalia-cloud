@@ -95,6 +95,21 @@ const wingsServer = createServer((request, response) => {
       const text = wings.disk.get(file);
       return text === undefined ? json(404) : response.writeHead(200).end(text);
     }
+    if (path === "/files/list-directory") {
+      const dir = (url.searchParams.get("directory") ?? "").replace(/^\/+|\/+$/g, "");
+      const inDir = [...wings.disk].filter(
+        ([name]) => name.slice(0, name.lastIndexOf("/") + 1) === (dir && `${dir}/`),
+      );
+      return json(
+        200,
+        inDir.map(([name, text]) => ({
+          name: name.split("/").pop(),
+          size: text.length,
+          directory: false,
+          mime: "text/plain",
+        })),
+      );
+    }
     if (path === "/files/write") {
       wings.disk.set(file, body);
       return response.writeHead(204).end();
