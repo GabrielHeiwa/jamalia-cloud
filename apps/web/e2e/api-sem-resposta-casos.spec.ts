@@ -187,3 +187,89 @@ test("a tela de entrar não tenta sozinha: espera Tentar de novo", async ({ page
   await expect.poll(() => vezes).toBe(2);
   await expect(tentar(page)).toBeVisible();
 });
+
+// Rodada 3: a 1ª leitura de `rota` chega cortada pela queda da conexão; os 5 s medidos; a conta atrasada.
+const corte = createServer((_req, res) => {
+  res.writeHead(200, { "content-type": "application/json", "content-length": "4096" });
+  res.write('{"exemplo":[');
+  setTimeout(() => res.socket?.destroy(), 150);
+});
+test.beforeAll(() => new Promise<void>((ok) => corte.listen(0, "127.0.0.1", ok)));
+test.afterAll(() => corte.close());
+async function cortar(page: Page, rota: RegExp) {
+  const horas: number[] = [];
+  const url = `http://127.0.0.1:${(corte.address() as AddressInfo).port}/cortado`;
+  await page.route(rota, (r) => (horas.push(Date.now()) === 1 ? r.continue({ url }) : r.fallback()));
+  return horas;
+}
+const cincoSegundos = ([antes = 0, depois = 0]: number[]) => {
+  expect(depois - antes).toBeGreaterThanOrEqual(4_800);
+  expect(depois - antes).toBeLessThan(6_500);
+};
+
+for (const [tela, rota] of [
+  ["Jogadores", /\/allowlist$/],
+  ["Configurações", /\/draft$/],
+] as const)
+  test(`corpo cortado pela conexão: ${tela} avisa e lê de novo sozinha em 5 s`, async ({ page }) => {
+    await abrir(page);
+    await revisoesFalsas(page);
+    const horas = await cortar(page, rota);
+    await page.getByRole("link", { name: tela, exact: true }).click();
+    const aviso = page.locator(".notice-error", { has: tentar(page) });
+    await expect(aviso).toContainText("Não foi possível falar com o painel.");
+    await expect(page.getByRole("heading", { level: 2, name: tela })).toBeVisible({ timeout: 8_000 });
+    cincoSegundos(horas);
+  });
+
+test("config.yml com o corpo cortado avisa sem conexão e não baixa nada", async ({ page }) => {
+  await abrir(page);
+  const { machines } = await page.evaluate(() => fetch("/api/v1/machines").then((r) => r.json()));
+  await page.route("**/api/v1/machines/*", (route) => route.fulfill({ json: machines[0] }));
+  await cortar(page, /\/wings-config$/);
+  const baixados: string[] = [];
+  page.on("download", (download) => baixados.push(download.suggestedFilename()));
+  await page.goto(`/maquinas/${machines[0].id}`);
+  await page.getByRole("button", { name: "Baixar config.yml" }).click();
+  await expect(page.locator(".notice-error")).toContainText("Não foi possível falar com o painel.");
+  expect(baixados).toEqual([]);
+});
+
+test("Jogadores com a lista na tela não lê sozinha depois de uma falha", async ({ page }) => {
+  await abrir(page);
+  let vezes = 0;
+  await page.route(/\/allowlist$/, (r) => (++vezes === 2 ? r.abort("internetdisconnected") : r.fallback()));
+  await page.getByRole("link", { name: "Jogadores", exact: true }).click();
+  await page.getByLabel("Nome no Minecraft").fill("Lua_07");
+  await page.getByLabel("Nome no Minecraft").press("Enter");
+  await expect(tentar(page)).toBeVisible();
+  await page.waitForTimeout(5_800);
+  expect(vezes).toBe(2);
+  await tentar(page).click();
+  await expect(page.getByText("Lua_07", { exact: true })).toBeVisible();
+  expect(vezes).toBe(3);
+});
+
+test("entrada: a conta atrasada da tentativa de 5 s não troca a de Tentar de novo", async ({ page }) => {
+  await abrir(page);
+  const { solta, soltar } = presa();
+  const horas: number[] = [];
+  await page.route("**/api/v1/auth/me", async (route) => {
+    const vez = horas.push(Date.now());
+    if (vez === 1) return route.abort("internetdisconnected");
+    if (vez === 2) await solta;
+    const user = { username: vez === 2 ? "Anterior" : "Atual", role: "owner" };
+    return route.fulfill({ json: { user } }).catch(() => {});
+  });
+  await page.reload();
+  await expect.poll(() => horas.length, { timeout: 8_000 }).toBe(2);
+  cincoSegundos(horas);
+  await tentar(page).click();
+  const conta = page.locator("header .muted").first();
+  await expect(conta).toHaveText("Atual");
+  const antiga = page.waitForResponse((r) => r.url().endsWith("/auth/me"));
+  soltar();
+  await (await antiga).finished();
+  await page.waitForTimeout(500);
+  await expect(conta).toHaveText("Atual");
+});

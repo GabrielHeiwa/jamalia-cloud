@@ -47,8 +47,9 @@ export async function request<T>(
   if (response.status === 204) return undefined as T;
   // O limite vale também para o corpo: cabeçalho que chega sem o resto continua sendo "sem resposta".
   if (init.text && response.ok) return (await response.text().catch(() => Promise.reject(falhou()))) as T;
-  // 202 de ligar/desligar pode vir sem corpo.
-  const data = await response.json().catch(() => (limite?.aborted ? Promise.reject(falhou()) : null));
+  // 202 de ligar/desligar pode vir sem corpo (SyntaxError); cortado pela conexão (TypeError) não chegou.
+  const cortado = (err: unknown) => limite?.aborted || err instanceof TypeError;
+  const data = await response.json().catch((err) => (cortado(err) ? Promise.reject(falhou()) : null));
   if (!response.ok) {
     throw new ApiError(response.status, data?.error ?? "erro_desconhecido", data?.message ?? OFFLINE, data);
   }
