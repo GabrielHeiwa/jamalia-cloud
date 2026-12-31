@@ -389,7 +389,7 @@ paths:
         Responde logo; a mudança de estado chega pelo console (`type: state`).
         `stop` salva o mundo pelo comando do jogo antes de desligar.
         Sem o aceite da EULA, só `stop` é aceito. Durante a restauração de um backup, nada é
-        aceito (409 `restauracao_em_andamento`, parte planejada com os backups).
+        aceito (409 `restauracao_em_andamento`).
       x-status: implementado
       requestBody:
         required: true
@@ -838,7 +838,7 @@ paths:
         "200": { description: Aplicada, content: { application/json: { schema: { $ref: "#/components/schemas/Published" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "`ja_aplicada`, `previa_desatualizada` (com a prévia da pendente em `preview`), `memoria_insuficiente` ou `servidor_instalando`", content: { application/json: { schema: { $ref: "#/components/schemas/StalePreview" } } } }
+        "409": { description: "`ja_aplicada`, `previa_desatualizada` (com a prévia da pendente em `preview`), `memoria_insuficiente`, `servidor_instalando` ou `restauracao_em_andamento`", content: { application/json: { schema: { $ref: "#/components/schemas/StalePreview" } } } }
         "502": { description: "`maquina_indisponivel` (nada foi aplicado) ou `revisao_nao_aplicada`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { $ref: "#/components/responses/HistoryUnavailable" }
   /servers/{serverId}/revisions/{number}:
@@ -954,7 +954,7 @@ paths:
         - `publish`: os 10 mais novos. `before_revert`: os 10 mais novos.
         - `manual`: nunca sai sozinho; só quando o dono apaga.
         Um backup automático que falhou sai quando outro do mesmo tipo fica pronto.
-      x-status: planejado
+      x-status: implementado
       responses:
         "200":
           description: Backups
@@ -996,7 +996,7 @@ paths:
         ao terminar (rota interna do Wings, com o token da máquina, fora deste contrato). Se o
         aviso não chegar em 60 min, o backup vira `failed` com `sem_resposta` e a gravação
         volta.
-      x-status: planejado
+      x-status: implementado
       requestBody:
         required: false
         content:
@@ -1021,7 +1021,7 @@ paths:
       tags: [Backups]
       operationId: getBackup
       summary: Um backup, para acompanhar a cópia ou a restauração
-      x-status: planejado
+      x-status: implementado
       responses:
         "200": { description: Backup, content: { application/json: { schema: { $ref: "#/components/schemas/Backup" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -1036,7 +1036,7 @@ paths:
         `confirm`; a API confere e recusa com 422 `confirmacao_invalida` se não for igual.
         Se o arquivo já não existir na máquina, o backup sai da lista do mesmo jeito. Se a
         máquina não responder, nada é apagado (502).
-      x-status: planejado
+      x-status: implementado
       parameters: [{ name: confirm, in: query, required: true, description: Nome exato do servidor, schema: { type: string } }]
       responses:
         "204": { description: Backup apagado }
@@ -1072,7 +1072,7 @@ paths:
         Responde 202 com o backup e `lastRestore.status: restoring`; acompanhe por
         `GET .../backups/{backupId}`. Se o arquivo não existir mais na máquina, 409
         `backup_sumiu`.
-      x-status: planejado
+      x-status: implementado
       requestBody:
         required: true
         content:
@@ -1393,7 +1393,7 @@ components:
           allOf: [{ $ref: "#/components/schemas/Backup" }]
     Backup:
       type: object
-      x-status: planejado
+      x-status: implementado
       required: [id, kind, weekly, status, failure, revision, minecraftVersion, paperBuild, sizeBytes, checksum, savePaused, note, createdAt, finishedAt, lastRestore]
       properties:
         id: { type: string, format: uuid }

@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { type TSchema, Type } from "@sinclair/typebox";
 import { and, desc, eq, or } from "drizzle-orm";
 import type { FastifyReply } from "fastify";
+import { isRestoring } from "../backups/backups.js";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, type serverStates, servers } from "../db/schema.js";
@@ -11,7 +12,7 @@ import { JAVA_IMAGES, latestBuild, listVersions, PaperUnavailable } from "../ser
 import { portInUse } from "../servers/ports.js";
 import { eulaFile, WingsRejected, WingsUnavailable, wingsFetch } from "../servers/wings.js";
 import { requireUser } from "./auth.js";
-import { apiError, ErrorBody } from "./errors.js";
+import { apiError, ErrorBody, restoringNow } from "./errors.js";
 
 type ServerRow = typeof servers.$inferSelect;
 type MachineRow = typeof machines.$inferSelect;
@@ -361,6 +362,7 @@ export const serverRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }>
           "A instalação falhou. Apague e crie o servidor de novo.",
         );
       }
+      if (await isRestoring(db, server.id)) return restoringNow(reply);
       const { action } = request.body;
       if (action !== "stop" && !server.eulaAcceptedAt) {
         return apiError(reply, 409, "eula_pendente", "Aceite a EULA do Minecraft para ligar o servidor.");
