@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
 import { and, eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { isRestoring } from "../backups/backups.js";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { type RevisionConfig, serverDrafts, serverRevisions, servers } from "../db/schema.js";
@@ -21,7 +22,7 @@ import {
 import { withMachineLocked } from "../servers/memory.js";
 import { requireUser } from "./auth.js";
 import { draftVersion } from "./drafts.js";
-import { apiError, ErrorBody } from "./errors.js";
+import { apiError, ErrorBody, restoringNow } from "./errors.js";
 import {
   historyDown,
   Preview,
@@ -156,6 +157,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
     const server = (await fresh(target.server.id)) ?? target.server;
     const current = (await latestRevision(db, server.id)) as RevisionRow;
     if (server.state === "installing") return installing(reply);
+    if (await isRestoring(db, server.id)) return restoringNow(reply);
     if (current.number !== input.baseRevision) {
       return apiError(reply, 409, "revisao_desatualizada", `A revisão ${current.number} entrou antes.`);
     }
@@ -266,6 +268,7 @@ export const publishRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }
         serial(target.server.id, async () => {
           const server = (await fresh(target.server.id)) ?? target.server;
           if (server.state === "installing") return installing(reply);
+          if (await isRestoring(db, server.id)) return restoringNow(reply);
           const current = (await latestRevision(db, target.server.id)) as RevisionRow;
           if (server.appliedRevision === current.number) {
             return apiError(reply, 409, "ja_aplicada", "A revisão atual já está no servidor.");

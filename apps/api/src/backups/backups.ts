@@ -8,6 +8,8 @@ import {
   serverBackups,
   servers,
 } from "../db/schema.js";
+import { rewriteApplied } from "../revisions/apply.js";
+import { serial } from "../revisions/store.js";
 import { plainLine } from "../servers/console.js";
 import { WingsRejected, WingsUnavailable, wingsFetch } from "../servers/wings.js";
 
@@ -25,6 +27,20 @@ export interface BackupTarget {
 export class BackupBusy extends Error {}
 /** O jogo não confirmou que salvou e pausou a gravação; nada foi copiado. */
 export class SaveNotPaused extends Error {}
+/** Um backup deste servidor está sendo restaurado. */
+export class RestoreBusy extends Error {}
+/** O arquivo do backup não está mais na máquina. */
+export class BackupMissing extends Error {}
+
+/** Algum backup deste servidor está sendo restaurado agora? */
+export async function isRestoring(db: Db, serverId: string) {
+  const [row] = await db
+    .select({ id: serverBackups.id })
+    .from(serverBackups)
+    .where(and(eq(serverBackups.serverId, serverId), eq(serverBackups.restoreStatus, "restoring")))
+    .limit(1);
+  return Boolean(row);
+}
 
 export const backupDefaults = {
   /** Intervalo entre as leituras do console esperando o jogo salvar. */
@@ -100,6 +116,7 @@ export async function startBackup(
   log: FastifyBaseLogger,
 ): Promise<BackupRow> {
   const { server } = target;
+  if (await isRestoring(db, server.id)) throw new RestoreBusy();
   let row: BackupRow | undefined;
   try {
     [row] = await db
@@ -186,6 +203,88 @@ export async function finishBackup(
       ),
     );
   if (backup.savePaused) await resumeSaving({ ...target, server }, log);
+  return true;
+}
+
+/** Apaga o arquivo na máquina e a linha. Arquivo que já não existe não impede. */
+export async function removeBackup(db: Db, target: BackupTarget, backup: BackupRow) {
+  try {
+    await call(target, `/backup/${backup.id}`, { method: "DELETE" });
+  } catch (error) {
+    if (!(error instanceof WingsRejected && error.status === 404)) throw error;
+  }
+  await db.delete(serverBackups).where(eq(serverBackups.id, backup.id));
+}
+
+/**
+ * Pede ao Wings para trocar os arquivos do servidor pelos do backup. O Wings desliga o servidor
+ * salvando (comando de parar, até 2 min), confere o arquivo inteiro antes de apagar qualquer
+ * coisa e avisa ao terminar. Uma restauração por vez em cada servidor, pelo índice do banco.
+ * Rode dentro de `serial`, para não cruzar com uma publicação.
+ */
+export async function startRestore(db: Db, target: BackupTarget, backup: BackupRow): Promise<BackupRow> {
+  const byId = eq(serverBackups.id, backup.id);
+  const before = {
+    restoreStatus: backup.restoreStatus,
+    restoreStartedAt: backup.restoreStartedAt,
+    restoreFinishedAt: backup.restoreFinishedAt,
+  };
+  try {
+    await db
+      .update(serverBackups)
+      .set({ restoreStatus: "restoring", restoreStartedAt: new Date(), restoreFinishedAt: null })
+      .where(byId);
+  } catch (error) {
+    if ((error as { cause?: { code?: string } }).cause?.code === "23505") throw new RestoreBusy();
+    throw error;
+  }
+  try {
+    await call(target, `/backup/${backup.id}/restore`, {
+      method: "POST",
+      json: { adapter: "wings", truncate_directory: true },
+    });
+  } catch (error) {
+    // O Wings não começou: o backup volta a mostrar a restauração anterior.
+    await db.update(serverBackups).set(before).where(byId);
+    if (error instanceof WingsRejected && error.status === 404) throw new BackupMissing();
+    if (error instanceof WingsRejected && error.status === 409) throw new RestoreBusy();
+    throw error;
+  }
+  const [fresh] = await db.select().from(serverBackups).where(byId);
+  return fresh ?? backup;
+}
+
+/**
+ * Aviso do Wings ao terminar a restauração. Antes de marcar o fim, o server.properties volta a
+ * ser o da revisão aplicada (senhas e configurações seguem o painel, não o backup), também
+ * quando a restauração falhou no meio. O servidor fica desligado.
+ */
+export async function finishRestore(
+  db: Db,
+  target: Omit<BackupTarget, "server">,
+  id: string,
+  successful: boolean,
+  log: FastifyBaseLogger,
+): Promise<boolean> {
+  const [found] = await db
+    .select({ backup: serverBackups, server: servers })
+    .from(serverBackups)
+    .innerJoin(servers, eq(serverBackups.serverId, servers.id))
+    .where(and(eq(serverBackups.id, id), eq(servers.machineId, target.machine.id)));
+  if (!found) return false;
+  const { backup, server } = found;
+  if (backup.restoreStatus !== "restoring") return true;
+  await serial(server.id, async () => {
+    try {
+      await rewriteApplied(db, { ...target, server });
+    } catch (error) {
+      log.warn({ err: error, server: server.id }, "server.properties não voltou para a revisão aplicada");
+    }
+  });
+  await db
+    .update(serverBackups)
+    .set({ restoreStatus: successful ? "done" : "failed", restoreFinishedAt: new Date() })
+    .where(and(eq(serverBackups.id, id), eq(serverBackups.restoreStatus, "restoring")));
   return true;
 }
 

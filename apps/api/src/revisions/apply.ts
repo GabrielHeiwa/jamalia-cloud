@@ -290,6 +290,20 @@ async function revision(db: Db, serverId: string, number: number) {
 }
 
 /**
+ * Grava de novo no server.properties as chaves e senhas da revisão aplicada, lendo o servidor
+ * do banco. Usado depois de restaurar um backup, que traz o arquivo de quando foi feito.
+ * Rode dentro de `serial`. Falha com `ApplyFailed` ou um erro do Wings.
+ */
+export async function rewriteApplied(db: Db, target: ApplyTarget) {
+  const [server] = await db.select().from(servers).where(eq(servers.id, target.server.id));
+  if (!server || server.appliedRevision === null) return false;
+  const applied = await revision(db, server.id, server.appliedRevision);
+  if (!applied) return false;
+  const now = { ...target, server };
+  return writeProperties(now, await knownKeys(db, now), applied);
+}
+
+/**
  * A troca do jar terminou (ou foi interrompida). Deu certo: a revisão pendente vira a aplicada.
  * Falhou: a instalação baixa o jar à parte e confere o SHA-256 antes de trocar, então o jar
  * antigo ficou; as colunas e o server.properties voltam para a revisão aplicada.

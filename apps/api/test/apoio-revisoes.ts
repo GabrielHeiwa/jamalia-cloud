@@ -87,6 +87,8 @@ export const wings = {
   logs: [] as string[],
   /** O jogo não responde ao `save-all flush` (para testar o prazo do backup). */
   saveSilent: false,
+  /** Backups guardados: uma cópia da pasta do servidor por backup. */
+  backups: new Map<string, Map<string, string>>(),
 };
 // Prazos curtos: um reinício que não termina falha em meio segundo, não em três minutos.
 Object.assign(applyDefaults, { pollMs: 5, stopTimeoutMs: 500, restartTimeoutMs: 500 });
@@ -149,7 +151,24 @@ const wingsServer = createServer((request, response) => {
       }
       return response.writeHead(204).end();
     }
-    if (path === "/backup") return json(202);
+    if (path === "/backup") {
+      const { uuid } = JSON.parse(body) as { uuid: string };
+      wings.backups.set(uuid, new Map(wings.disk));
+      return json(202);
+    }
+    const backup = /^\/backup\/([0-9a-f-]+)(\/restore)?$/.exec(path);
+    if (backup) {
+      const copy = wings.backups.get(backup[1] ?? "");
+      if (!copy) return json(404, { error: "The requested backup was not found on this node." });
+      if (request.method === "DELETE") {
+        wings.backups.delete(backup[1] ?? "");
+        return response.writeHead(204).end();
+      }
+      // Como o Wings real: desliga, apaga a pasta e põe a do backup no lugar.
+      wings.state = "offline";
+      wings.disk = new Map(copy);
+      return json(202);
+    }
     if (path === "/reinstall") wings.installing = true;
     if (path === "/power" && !wings.installing) {
       const { action } = JSON.parse(body) as { action: string };
@@ -207,6 +226,7 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
   wings.startedAt = 0;
   wings.logs = [];
   wings.saveSilent = false;
+  wings.backups = new Map();
   const setupToken = randomBytes(24).toString("hex");
   const config = loadConfig({
     DATABASE_URL: databaseUrl,
