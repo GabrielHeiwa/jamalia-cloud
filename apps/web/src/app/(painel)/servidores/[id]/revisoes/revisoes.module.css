@@ -35,10 +35,29 @@
   container-type: inline-size;
 }
 
-/* Nome longo quebra, mas a coluna guarda 10 caracteres: na tabela, nome curto (dono, Painel) fica numa linha. */
+/*
+ * Nome longo quebra linha sem alargar a página. A largura conta o recheio da célula (16 px de cada lado).
+ * - Sempre: 10ch, uns 6 caracteres de nome (dono, Painel).
+ * - Na tabela: 6,5em + recheio, uns 10 caracteres de nome comum (moderadora). Só cede quando a tabela
+ *   não cabe (perto de 834 px), e aí nome de 8 a 10 letras ainda pode partir.
+ * - Com folga: vira largura mínima, e a coluna volta a crescer para o nome longo.
+ */
 .autor {
   overflow-wrap: anywhere;
   min-width: 10ch;
+}
+
+@container (min-width: 500px) {
+  .autor {
+    width: calc(6.5em + 32px);
+  }
+}
+
+@container (min-width: 600px) {
+  .autor {
+    width: auto;
+    min-width: calc(6.5em + 32px);
+  }
 }
 
 /* Nos blocos, só o nome quebra: o rótulo "Autor" fica inteiro. */

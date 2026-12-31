@@ -142,3 +142,49 @@ test("na tabela, de 834 a 1100 px, nome curto de autor fica numa linha, com Ver 
     }
   }
 });
+
+// Nomes comuns de 7 a 10 letras também ficam numa linha na tabela, de 860 px para cima (abaixo disso a
+// tabela não cabe e a coluna cede). Com e sem o nome de 60 letras, que quebra sem alargar a página.
+for (const longo of [false, true])
+  test(`na tabela, de 860 a 1280 px, nome de 7 a 10 letras fica numa linha${longo ? ", com autor longo" : ""}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await abrir(page);
+    const falso = await revisoesFalsas(page);
+    const nomes = ["rodrigo", "fernanda", "guilherme", "moderadora", "marina", "jp", "dono", "demo", "rodrigo"];
+    if (longo) nomes.push(autorLongo, "fernanda");
+    else nomes.push("moderadora", "guilherme");
+    const mudancas = [
+      { properties: { difficulty: "hard", "max-players": "30", motd: "Vale do Cedro" } },
+      { memoryMb: 4096, cpuPercent: 200, diskMb: 10240 },
+      { secrets: { "rcon.password": "valor-ficticio" } },
+    ];
+    nomes.forEach((nome, i) => falso.publicarPorFora(mudancas[i % mudancas.length] ?? {}, nome));
+    await page.getByRole("link", { name: "Revisões" }).click();
+    await expect(linha(page, 12)).toContainText(nomes[10] ?? "");
+    const medir = () =>
+      page.evaluate(() => ({
+        largura: document.documentElement.scrollWidth,
+        partidos: Array.from(document.querySelectorAll('tbody td[data-label="Autor"]'), (td) => {
+          const faixa = document.createRange();
+          faixa.selectNodeContents(td);
+          const caixas = Array.from(faixa.getClientRects()).filter((r) => r.width > 0);
+          return { nome: td.textContent ?? "", linhas: new Set(caixas.map((r) => Math.round(r.top))).size };
+        })
+          .filter((x) => x.nome.length <= 10 && x.linhas !== 1)
+          .map((x) => x.nome),
+      }));
+    for (const aberto of [false, true]) {
+      if (aberto) {
+        await linha(page, 12).getByRole("button", { name: "Ver", exact: true }).click();
+        await expect(page.getByRole("heading", { name: "Revisão 12", exact: true })).toBeVisible();
+      }
+      for (const w of [860, 870, 880, 900, 960, 1024, 1100, 1180, 1280]) {
+        await page.setViewportSize({ width: w, height: 800 });
+        await expect
+          .poll(medir, { message: `${w} px, Ver ${aberto ? "aberto" : "fechado"}` })
+          .toEqual({ largura: w, partidos: [] });
+      }
+    }
+  });
