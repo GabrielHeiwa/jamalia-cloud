@@ -38,7 +38,15 @@ function resumo(antes: ServerConfig | undefined, depois: ServerConfig) {
   return nomes.join(", ") || "Senha trocada (o valor não aparece)";
 }
 
-function Revisoes({ id, state }: { id: string; state: ServerState }) {
+function Revisoes({
+  id,
+  state,
+  atualizar,
+}: {
+  id: string;
+  state: ServerState;
+  atualizar: () => Promise<void>;
+}) {
   const r = useMemo(() => revisoes(id), [id]);
   const carregar = useCallback(async () => {
     const lista = await r.list();
@@ -63,7 +71,8 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
     } catch (err) {
       setFalha(err instanceof Error ? err.message : "Não deu certo. Tente de novo.");
     }
-    await reload();
+    // Voltar e aplicar podem reiniciar o servidor: o topo mostra o estado de agora.
+    await Promise.all([reload(), atualizar()]);
   }
 
   return (
@@ -203,8 +212,17 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
             const { n, diff } = voltar;
             let p: Awaited<ReturnType<typeof r.restore>>;
             try {
-              p = await r.restore(n, { baseRevision: atual, version: diff.version, confirmDowngrade });
+              p = await r.restore(n, {
+                baseRevision: diff.baseRevision,
+                version: diff.version,
+                confirmDowngrade,
+              });
             } catch (err) {
+              // Revisão criada, mas não chegou ao servidor: a lista mostra o aviso com Aplicar de novo.
+              if (err instanceof ApiError && err.code === "revisao_nao_aplicada") {
+                setVoltar(undefined);
+                return acao(() => Promise.reject(err));
+              }
               // O efeito mudou e a API mandou a prévia de agora: a janela mostra esta e pede de novo.
               const agora = previaNova(err);
               if (agora) {
@@ -230,8 +248,8 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
           }}
         >
           <p>
-            O painel cria a revisão {atual + 1} com as configurações da revisão {voltar.n}. O mundo e os
-            arquivos do jogo não mudam, e o rascunho das Configurações continua guardado.
+            O painel cria a revisão {voltar.diff.baseRevision + 1} com as configurações da revisão {voltar.n}.
+            O mundo e os arquivos do jogo não mudam, e o rascunho das Configurações continua guardado.
           </p>
         </ConfirmarMudancas>
       )}
@@ -241,6 +259,10 @@ function Revisoes({ id, state }: { id: string; state: ServerState }) {
 
 export default function RevisoesPage() {
   return (
-    <Ferramenta>{(server) => <Revisoes id={server.id} state={server.state} key={server.id} />}</Ferramenta>
+    <Ferramenta>
+      {(server, atualizar) => (
+        <Revisoes id={server.id} state={server.state} atualizar={atualizar} key={server.id} />
+      )}
+    </Ferramenta>
   );
 }

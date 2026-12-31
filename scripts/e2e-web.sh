@@ -8,6 +8,8 @@ cd "$(dirname "$0")/.."
 container="jamalia-e2e-postgres-$$"
 password="$(openssl rand -hex 16)"
 setup_token="$(openssl rand -hex 24)"
+# O git das revisões de cada servidor fica numa pasta temporária, apagada no fim.
+revisions_dir="$(mktemp -d /tmp/jamalia-e2e-revisoes.XXXXXX)"
 pids=()
 free_port() { python3 -c "import socket; s=socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1])"; }
 wait_http() { for _ in $(seq 60); do curl -fs -o /dev/null "$1" && return 0; sleep 1; done; echo "Não respondeu: $1" >&2; return 1; }
@@ -15,6 +17,7 @@ wait_http() { for _ in $(seq 60); do curl -fs -o /dev/null "$1" && return 0; sle
 cleanup() {
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
   docker rm -f "$container" >/dev/null 2>&1 || true
+  rm -rf "$revisions_dir"
 }
 trap cleanup EXIT
 
@@ -40,7 +43,7 @@ pids+=($!)
 
 echo "==> API em 127.0.0.1:$api_port"
 DATABASE_URL="postgres://jamalia:${password}@127.0.0.1:${db_port}/jamalia_e2e" SETUP_TOKEN="$setup_token" \
-  SECRET_KEY="$(openssl rand -hex 32)" WINGS_HOST=127.0.0.1 \
+  SECRET_KEY="$(openssl rand -hex 32)" WINGS_HOST=127.0.0.1 REVISIONS_DIR="$revisions_dir" \
   WINGS_PANEL_URL="http://127.0.0.1:$api_port" PAPER_API_URL="http://127.0.0.1:$wings_port" \
   API_HOST=127.0.0.1 API_PORT="$api_port" LOG_LEVEL=warn node apps/api/dist/server.js &
 pids+=($!)

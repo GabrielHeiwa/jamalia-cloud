@@ -73,10 +73,11 @@ const erro = (status: number, error: string, message: string) => ({ status, json
 /**
  * `config` muda o que a revisão 1 guarda; `motivos` entra na prévia, como a API explica o efeito.
  * Com `maquinaFora`, a revisão nova é criada mas não chega ao servidor, até alguém aplicar de novo.
+ * `demora` segura a resposta de publicar e voltar, como a API esperando o servidor reiniciar.
  */
 export async function revisoesFalsas(
   page: Page,
-  opcoes: { config?: Partial<Config>; motivos?: string[]; maquinaFora?: boolean } = {},
+  opcoes: { config?: Partial<Config>; motivos?: string[]; maquinaFora?: boolean; demora?: number } = {},
 ) {
   let maquinaFora = !!opcoes.maquinaFora;
   const revs = [
@@ -143,8 +144,9 @@ export async function revisoesFalsas(
     const metodo = req.method();
     const corpo = metodo === "GET" || metodo === "DELETE" ? {} : (req.postDataJSON() ?? {});
     const base = atual();
-    const responder = (publicada: object | null) =>
-      route.fulfill(
+    const responder = async (publicada: object | null) => {
+      await new Promise((pronto) => setTimeout(pronto, opcoes.demora ?? 0));
+      return route.fulfill(
         publicada
           ? { status: 201, json: publicada }
           : erro(
@@ -153,6 +155,7 @@ export async function revisoesFalsas(
               "A revisão foi criada, mas a máquina não respondeu. Tente aplicar de novo.",
             ),
       );
+    };
     const verRascunho = () => {
       const config = rascunho?.config ?? base.config;
       const previa = comparar(base.config, config);
@@ -212,10 +215,13 @@ export async function revisoesFalsas(
     const alvo = revs.find((rev) => rev.number === Number(numero));
     if (!alvo) return route.fulfill(erro(404, "nao_encontrado", "Revisão não encontrada."));
     if (!acao) return route.fulfill({ json: { ...resumo(alvo), config: publica(alvo.config) } });
-    // Como na API, a prévia de voltar muda com a revisão atual e com a que está no servidor.
-    const versao = `voltar-${alvo.number}-${base.number}-${aplicada}`;
+    // Como na API, a prévia de voltar muda com a revisão atual, com a que está no servidor e a cada
+    // gravação do rascunho, e traz a revisão atual (baseRevision).
+    const versao = `voltar-${alvo.number}-${base.number}-${aplicada}-${edicao}`;
     if (acao === "diff")
-      return route.fulfill({ json: { ...comparar(base.config, alvo.config), version: versao } });
+      return route.fulfill({
+        json: { ...comparar(base.config, alvo.config), baseRevision: base.number, version: versao },
+      });
     if (corpo.baseRevision !== base.number)
       return route.fulfill(
         erro(409, "revisao_desatualizada", "Outra revisão foi publicada. Revise de novo."),
@@ -234,6 +240,10 @@ export async function revisoesFalsas(
       };
       edicao++;
     },
+    /** Outra pessoa publica uma revisão nova (em outra aba) enquanto a tela está aberta. */
+    publicarPorFora(mudanca: Partial<Config>) {
+      nova({ ...atual().config, ...mudanca }, { note: "Outra aba" });
+    },
     /** Outra pessoa aplica de novo a revisão mais nova, que não tinha chegado ao servidor. */
     aplicarPorFora() {
       maquinaFora = false;
@@ -241,4 +251,25 @@ export async function revisoesFalsas(
       edicao++;
     },
   };
+}
+
+/** server.properties na pasta inicial, com o `managed` que a API manda para ele. */
+export function arquivoGerenciado(page: Page) {
+  return page.route(new RegExp(`/api/v1/servers/${id}/files\\?path=%2F$`), (route) =>
+    route.fulfill({
+      json: {
+        path: "/",
+        entries: [
+          { name: "server.properties", path: "server.properties", type: "file", size: 60, editable: true },
+        ],
+        managed: [
+          {
+            path: "/server.properties",
+            editIn: "settings",
+            message: "Edite pelas Configurações do servidor.",
+          },
+        ],
+      },
+    }),
+  );
 }

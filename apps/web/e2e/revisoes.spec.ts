@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { revisoesFalsas } from "./revisoes";
+import { arquivoGerenciado, revisoesFalsas } from "./revisoes";
 import { abrir, fotos, id } from "./servidor";
 
 const botao = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -112,6 +112,22 @@ test("revisão que não chegou ao servidor e aplicar de novo", async ({ page }) 
   await botao(page, "Aplicar de novo").click();
   await expect(page.getByText("Revisão 2 aplicada. O servidor reiniciou com as mudanças.")).toBeVisible();
   await expect(page.getByText("ainda não chegou ao servidor")).toHaveCount(0);
+});
+
+test("server.properties só para leitura no editor de arquivos", async ({ page }) => {
+  await abrir(page);
+  await revisoesFalsas(page);
+  await arquivoGerenciado(page);
+  await page.getByRole("link", { name: "Arquivos" }).click();
+  await botao(page, "server.properties").click();
+  await expect(page.getByLabel("Conteúdo")).toHaveValue(/max-players=20/);
+  await expect(page.getByLabel("Conteúdo")).not.toBeEditable();
+  await expect(page.getByText("Somente leitura. Edite pelas Configurações do servidor.")).toBeVisible();
+  await expect(botao(page, "Salvar")).toHaveCount(0);
+  await fotos(page, "28-arquivo-gerenciado");
+  await page.getByRole("link", { name: "Abrir Configurações" }).click();
+  await expect(page).toHaveURL(/\/configuracoes$/);
+  await expect(page.getByText("Estes são os valores da revisão 1")).toBeVisible();
 });
 
 test("depois de publicar com reinício, o topo já mostra o servidor ligado", async ({ page }) => {
@@ -295,4 +311,59 @@ test("voltar com prévia velha mostra a nova e pede nova confirmação", async (
   await fotos(page, "39-voltar-previa-nova");
   await dialogo.getByRole("button", { name: "Voltar para a revisão 1" }).click();
   await expect(page.getByText("Pronto: a revisão 3 usa as configurações da revisão 1.")).toBeVisible();
+});
+
+// Rodada 3 (contrato do #34): a prévia de voltar traz baseRevision, e publicar e voltar esperam o reinício.
+const linhaDe = (page: Page, n: number) =>
+  page.getByRole("row").filter({ has: page.getByText(`Revisão ${n}`, { exact: true }) });
+
+test("voltar usa a revisão base da prévia, mesmo com a lista velha", async ({ page }) => {
+  await abrir(page);
+  const falso = await revisoesFalsas(page);
+  falso.publicarPorFora({ memoryMb: 6144 });
+  await page.getByRole("link", { name: "Revisões" }).click();
+  await expect(linhaDe(page, 2)).toContainText("No servidor");
+  falso.publicarPorFora({ memoryMb: 8192 });
+  await linhaDe(page, 1).getByRole("button", { name: "Ver" }).click();
+  await botao(page, "Voltar para esta").click();
+  const dialogo = page.getByRole("dialog");
+  await expect(dialogo).toContainText("O painel cria a revisão 4");
+  await expect(dialogo.getByRole("row", { name: /Memória\s*8\.192 MiB \(8 GB\)\s*4\.096 MiB \(4 GB\)/ })).toBeVisible();
+  await dialogo.getByRole("button", { name: "Voltar para a revisão 1" }).click();
+  await expect(page.getByText("Pronto: a revisão 4 usa as configurações da revisão 1.")).toBeVisible();
+  await expect(page.getByText("Algo mudou")).toHaveCount(0);
+});
+
+test("publicar com reinício avisa que o painel espera o servidor ligar", async ({ page }) => {
+  await abrir(page);
+  await revisoesFalsas(page, { demora: 2_000 });
+  await page.getByRole("link", { name: "Configurações" }).click();
+  await page.getByLabel("Valor de max-players").fill("12");
+  await botao(page, "Salvar rascunho").click();
+  await expect(page.getByText(/Há um rascunho salvo/)).toBeVisible();
+  await botao(page, "Publicar").click();
+  const dialogo = page.getByRole("dialog");
+  await dialogo.getByRole("button", { name: "Publicar" }).click();
+  await expect(dialogo.getByRole("status")).toContainText("o painel espera ele reiniciar");
+  await expect(dialogo.getByRole("button", { name: "Aplicando…" })).toBeDisabled();
+  await fotos(page, "42-publicar-esperando");
+  await expect(
+    page.getByText("Publicado como revisão 2. O servidor reiniciou com as mudanças."),
+  ).toBeVisible();
+});
+
+test("voltar que não chega ao servidor fecha a janela e oferece aplicar de novo", async ({ page }) => {
+  await abrir(page);
+  const falso = await revisoesFalsas(page, { maquinaFora: true });
+  falso.publicarPorFora({ memoryMb: 6144 });
+  await page.getByRole("link", { name: "Revisões" }).click();
+  await linhaDe(page, 1).getByRole("button", { name: "Ver" }).click();
+  await botao(page, "Voltar para esta").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Voltar para a revisão 1" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByText("A revisão foi criada, mas a máquina não respondeu.")).toBeVisible();
+  await expect(page.getByText("A revisão 3 foi publicada, mas ainda não chegou ao servidor.")).toBeVisible();
+  await fotos(page, "43-voltar-sem-maquina");
+  await botao(page, "Aplicar de novo").click();
+  await expect(linhaDe(page, 3)).toContainText("No servidor");
 });
