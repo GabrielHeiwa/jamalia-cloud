@@ -59,11 +59,17 @@ function Backups({ server, atualizar }: { server: Server; atualizar: () => Promi
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
   const [pedido, setPedido] = useState<{ acao: "restaurar" | "apagar"; x: Backup }>();
-  // Restauração pedida nesta tela: quando a lista disser que acabou, a tela avisa e oferece ligar.
+  // Restauração que a tela acompanha: quando a lista disser que acabou, a tela avisa e oferece ligar.
   const [acompanhar, setAcompanhar] = useState<Backup>();
   const [ligar, setLigar] = useState(false);
   // 409 `versao_diferente`: o backup é de outra versão do jogo; a tela sugere voltar para a revisão dele.
   const [outra, setOutra] = useState<number>();
+
+  // A restauração pedida em outra tela (a volta de revisão, por exemplo) também ganha o aviso do fim.
+  useEffect(() => {
+    if (acompanhar || !dados?.restoring) return;
+    setAcompanhar(dados.backups.find((x) => x.id === dados.restoring));
+  }, [acompanhar, dados]);
 
   useEffect(() => {
     if (!acompanhar || !dados || dados.restoring === acompanhar.id) return;
