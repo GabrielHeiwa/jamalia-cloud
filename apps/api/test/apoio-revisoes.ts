@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll } from "vitest";
 import { buildApp } from "../src/app.js";
 import { SESSION_COOKIE } from "../src/auth/sessions.js";
@@ -82,6 +82,12 @@ export interface Harness {
   serverId: string;
   /** O servidor e a máquina como estão no banco agora. */
   rows: () => Promise<{ server: typeof servers.$inferSelect; machine: typeof machines.$inferSelect }>;
+  /** Pedido do dono logado a `/api/v1/servers/{id}` + `path`. */
+  api: (
+    method: "GET" | "PUT" | "POST" | "DELETE",
+    path: string,
+    payload?: object,
+  ) => Promise<LightMyRequestResponse>;
 }
 
 /** Banco limpo, dono logado, uma máquina e um servidor 1.21.4 instalado e desligado. */
@@ -147,5 +153,12 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
     if (!found) throw new Error("servidor de teste sumiu");
     return found;
   };
-  return { app, config, cookies, serverId, rows };
+  const api: Harness["api"] = (method, path, payload) =>
+    app.inject({
+      method,
+      url: `/api/v1/servers/${serverId}${path}`,
+      cookies,
+      ...(payload ? { payload } : {}),
+    });
+  return { app, config, cookies, serverId, rows, api };
 }
