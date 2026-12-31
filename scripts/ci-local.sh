@@ -39,7 +39,12 @@ echo "==> Testes"
 DATABASE_URL="postgres://jamalia:${password}@127.0.0.1:${port}/jamalia_test" pnpm test
 
 echo "==> Painel de ponta a ponta (Playwright)"
-scripts/e2e-web.sh
+# O teste de duas sessões do Revisor cria o dono pelo primeiro uso, como o painel.spec.ts.
+# Só um dono cabe num banco, então ele roda à parte, com banco, API e Wings de teste novos.
+scripts/e2e-web.sh --grep-invert "duas sessões independentes"
+
+echo "==> Duas sessões do Revisor (Playwright, banco novo)"
+scripts/e2e-web.sh e2e/duas-sessoes.spec.ts
 
 echo "==> Contrato do painel com a API (console, arquivos e jogadores)"
 (cd apps/web && node e2e/contrato.cjs)

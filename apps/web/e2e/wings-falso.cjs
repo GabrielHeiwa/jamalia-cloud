@@ -179,6 +179,7 @@ async function api(req, res, url) {
     return json(res, 200, itens);
   }
   if (req.method === "POST" && m[2] === "/sync") {
+    if (disco(uuid).get("qa-falhar") === "sim") return json(res, 503, { errors: [{ code: "offline" }] });
     pedidos.push({ acao: "sincronizar", uuid });
     return res.writeHead(204).end();
   }

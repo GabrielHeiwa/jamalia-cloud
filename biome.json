@@ -10,7 +10,8 @@
         "apps/api/test/reconstruir-antes.test.ts",
         "apps/api/test/rodada3.test.ts",
         "apps/api/test/rodada4.test.ts",
-        "apps/web/e2e/unidade.spec.ts"
+        "apps/web/e2e/unidade.spec.ts",
+        "apps/web/e2e/duas-sessoes.spec.ts"
       ],
       "formatter": { "enabled": false },
       "assist": { "actions": { "source": { "organizeImports": "off" } } }
