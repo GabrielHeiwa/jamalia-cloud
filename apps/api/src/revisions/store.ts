@@ -60,6 +60,8 @@ export interface NewRevision {
   restoredFrom: number | null;
   /** Assunto do commit. */
   message: string;
+  /** O efeito da prévia que o dono confirmou. */
+  confirmedNeeds?: RevisionRow["confirmedNeeds"];
 }
 
 /** Cria a revisão seguinte: commit no git, depois a linha no banco. Rode dentro de `serial`. */
@@ -109,6 +111,7 @@ export async function addRevision(
         authorName: input.authorName,
         note: input.note,
         restoredFrom: input.restoredFrom,
+        confirmedNeeds: input.confirmedNeeds ?? null,
       })
       .returning();
     if (!row) throw new Error("revisão não gravada");
