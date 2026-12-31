@@ -164,7 +164,7 @@ function Backups({ server, atualizar }: { server: Server; atualizar: () => Promi
             className="input"
             value={nota}
             maxLength={200}
-            onChange={(e) => setNota(e.target.value.replace(/[\r\n]/g, " "))}
+            onChange={(e) => setNota(e.target.value)}
             placeholder="Ex.: antes de instalar o plugin novo"
           />
         </div>

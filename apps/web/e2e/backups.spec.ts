@@ -16,7 +16,7 @@ test("lista do mais novo para o mais antigo, com revisão, tipo, tamanho e estad
   await abrir(page);
   await backupsFalsos(page, {
     lista: [
-      backup({ weekly: true, revision: 1, sizeBytes: 512 }),
+      backup({ weekly: true, revision: 1, sizeBytes: 1023 }),
       backup({ revision: 1, sizeBytes: 1536 }),
       backup({ kind: "publish", revision: 2, sizeBytes: 52_428_800 }),
       backup({ kind: "before_revert", revision: 3, sizeBytes: 1_288_490_189, minecraftVersion: "1.21.1" }),
@@ -45,7 +45,7 @@ test("lista do mais novo para o mais antigo, com revisão, tipo, tamanho e estad
     expect.stringMatching(/Revisão 3 Minecraft 1\.21\.1 Antes de voltar 1,2 GB Pronto$/),
     expect.stringMatching(/Revisão 2 Minecraft 1\.21\.4 Antes de publicar 50 MB Pronto$/),
     expect.stringMatching(/Revisão 1 Minecraft 1\.21\.4 Diário 1,5 KB Pronto$/),
-    expect.stringMatching(/Revisão 1 Minecraft 1\.21\.4 Diário e semanal 512 B Pronto$/),
+    expect.stringMatching(/Revisão 1 Minecraft 1\.21\.4 Diário e semanal 1\.023 B Pronto$/),
   ]);
   // A data vem no fuso de quem olha: 04:05 UTC é 01:05 em São Paulo.
   await expect(linhas(page).nth(1)).toContainText("20/12/2026, 01:05");
