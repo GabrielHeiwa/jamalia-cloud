@@ -33,7 +33,12 @@ test("lista do mais novo para o mais antigo, com revisão, tipo, tamanho e estad
   await expect(page.getByText("/srv/jamalia-backups", { exact: true })).toBeVisible();
   await expect(page.getByText(/um por dia às 4h/)).toBeVisible();
   await expect(page.getByText(/Ficam os 7 diários, os 4 semanais, os 10 de antes de publicar/)).toBeVisible();
-  const textos = (await linhas(page).allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+  // Só as 5 colunas de dados (Feito em até Estado), para a conferência não depender de botões na linha.
+  const textos: string[] = [];
+  for (const linha of await linhas(page).all()) {
+    const celulas = await linha.locator("td:nth-child(-n+5)").allInnerTexts();
+    textos.push(celulas.join(" ").replace(/\s+/g, " ").trim());
+  }
   expect(textos).toEqual([
     expect.stringMatching(/Revisão 4 .*Diário — Falhou O jogo não pausou a gravação do mundo a tempo\.$/),
     expect.stringMatching(/antes do plugin novo Sem revisão Minecraft 1\.21\.4 Manual 50 MB Pronto$/),
