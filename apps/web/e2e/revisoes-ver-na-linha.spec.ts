@@ -62,7 +62,8 @@ async function tituloAVista(page: Page, n: number, so?: "fechar" | "titulo") {
   const barra = await page.getByRole("banner").boundingBox();
   const fimDaBarra = (barra?.y ?? 0) + (barra?.height ?? 0);
   const fechar = daRevisao.getByRole("button", { name: "Fechar", exact: true });
-  for (const alvo of [...(so === "titulo" ? [] : [so ? fechar : daRevisao, fechar]), titulo(page, n)]) {
+  const cabeca = page.locator(`#revisao-${n} > :first-child`); // o título com Voltar para esta
+  for (const alvo of [...(so === "titulo" ? [] : [so ? fechar : daRevisao, fechar]), cabeca]) {
     await expect(alvo).toBeInViewport({ ratio: 1 });
     expect((await alvo.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(fimDaBarra);
   }
