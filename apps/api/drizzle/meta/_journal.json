@@ -50,6 +50,13 @@
       "when": 1798395127761,
       "tag": "0006_efeito-confirmado",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798727368682,
+      "tag": "0007_backups",
+      "breakpoints": true
     }
   ]
 }

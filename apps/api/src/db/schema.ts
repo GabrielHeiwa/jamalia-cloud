@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   index,
   integer,
@@ -172,3 +173,52 @@ export const serverDrafts = infra.table("server_drafts", {
   /** Muda a cada gravação: a prévia do rascunho confere por ela, não pela hora. */
   version: uuid("version").notNull().defaultRandom(),
 });
+
+export const backupKinds = ["daily", "publish", "before_revert", "manual"] as const;
+export const backupStatuses = ["creating", "ready", "failed"] as const;
+export const backupFailures = [
+  "gravacao_nao_pausada",
+  "maquina_indisponivel",
+  "copia_falhou",
+  "sem_resposta",
+] as const;
+export const restoreStatuses = ["restoring", "done", "failed"] as const;
+
+/** E2-06: backups do mundo. O arquivo fica na pasta de backups da máquina, fora do git. */
+export const serverBackups = infra.table(
+  "server_backups",
+  {
+    /** Também é o nome do arquivo no Wings. */
+    id: uuid("id").primaryKey().defaultRandom(),
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => servers.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: backupKinds }).notNull(),
+    /** Só em `daily`: o primeiro da semana, que conta também entre os semanais. */
+    weekly: boolean("weekly").notNull().default(false),
+    status: text("status", { enum: backupStatuses }).notNull().default("creating"),
+    failure: text("failure", { enum: backupFailures }),
+    /** Etiqueta: a revisão aplicada no servidor quando o backup foi feito. */
+    revision: integer("revision"),
+    /** O programa do servidor no backup; restaurar exige o mesmo da revisão aplicada. */
+    minecraftVersion: text("minecraft_version").notNull(),
+    paperBuild: integer("paper_build").notNull(),
+    jarSha256: text("jar_sha256").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }),
+    checksum: text("checksum"),
+    /** A gravação do jogo foi pausada para a cópia; volta quando o Wings termina. */
+    savePaused: boolean("save_paused").notNull().default(false),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    restoreStatus: text("restore_status", { enum: restoreStatuses }),
+    restoreStartedAt: timestamp("restore_started_at", { withTimezone: true }),
+    restoreFinishedAt: timestamp("restore_finished_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("server_backups_server").on(table.serverId, table.createdAt),
+    // Um backup por vez e uma restauração por vez em cada servidor, conferidos pelo banco.
+    uniqueIndex("server_backups_one_creating").on(table.serverId).where(sql`status = 'creating'`),
+    uniqueIndex("server_backups_one_restoring").on(table.serverId).where(sql`restore_status = 'restoring'`),
+  ],
+);

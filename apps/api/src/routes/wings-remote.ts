@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
 import { and, asc, count, eq, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { finishBackup } from "../backups/backups.js";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { machines, servers } from "../db/schema.js";
@@ -175,6 +176,31 @@ export const wingsRemoteRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Conf
       if (row.state !== "installing" && row.state !== "install_failed") {
         await db.update(servers).set({ state: request.body.data.new_state }).where(eq(servers.id, row.id));
       }
+      return reply.code(204).send();
+    },
+  );
+
+  // O Wings avisa quando termina um backup. Responder erro faz o Wings apagar o arquivo, então
+  // só um backup que o painel não conhece (ou de outra máquina) recebe 404.
+  app.post(
+    "/backups/:backupId",
+    {
+      config: { rateLimit },
+      schema: {
+        params: Type.Object({ backupId: Type.String({ format: "uuid" }) }),
+        body: Type.Object({
+          successful: Type.Boolean(),
+          checksum: Type.Optional(Type.String({ maxLength: 200 })),
+          checksum_type: Type.Optional(Type.String({ maxLength: 20 })),
+          size: Type.Optional(Type.Integer({ minimum: 0 })),
+        }),
+      },
+    },
+    async (request, reply) => {
+      if (!request.machine || !config.secretKey) return notFound(reply);
+      const target = { machine: request.machine, key: config.secretKey };
+      const known = await finishBackup(db, target, request.params.backupId, request.body, request.log);
+      if (!known) return wingsError(reply, 404, "nao_encontrado", "Backup não encontrado.");
       return reply.code(204).send();
     },
   );

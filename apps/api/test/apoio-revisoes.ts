@@ -83,6 +83,10 @@ export const wings = {
   installing: false,
   /** Quando o processo ligou; o GET devolve o tempo ligado, como o Wings real. */
   startedAt: 0,
+  /** Console do jogo: os comandos de salvar respondem como o Paper. */
+  logs: [] as string[],
+  /** O jogo não responde ao `save-all flush` (para testar o prazo do backup). */
+  saveSilent: false,
 };
 // Prazos curtos: um reinício que não termina falha em meio segundo, não em três minutos.
 Object.assign(applyDefaults, { pollMs: 5, stopTimeoutMs: 500, restartTimeoutMs: 500 });
@@ -130,6 +134,22 @@ const wingsServer = createServer((request, response) => {
       const uptime = wings.state === "running" ? Date.now() - wings.startedAt : 0;
       return json(200, { state: wings.state, utilization: { uptime } });
     }
+    if (path === "/logs") return json(200, { data: wings.logs.slice(-100) });
+    if (path === "/commands") {
+      if (wings.state !== "running")
+        return json(502, { error: "Cannot send commands to a stopped server instance." });
+      for (const command of (JSON.parse(body) as { commands: string[] }).commands) {
+        if (command === "save-off") wings.logs.push("[12:00:00 INFO]: Automatic saving is now disabled");
+        if (command === "save-on") wings.logs.push("[12:00:01 INFO]: Automatic saving is now enabled");
+        if (command === "save-all flush") {
+          wings.logs.push("[12:00:00 INFO]: Saving the game (this may take a moment!)");
+          if (!wings.saveSilent) wings.logs.push("[12:00:00 INFO]: Saved the game");
+        }
+        if (command.startsWith("say ")) wings.logs.push(`[12:00:00 INFO]: [Server] ${command.slice(4)}`);
+      }
+      return response.writeHead(204).end();
+    }
+    if (path === "/backup") return json(202);
     if (path === "/reinstall") wings.installing = true;
     if (path === "/power" && !wings.installing) {
       const { action } = JSON.parse(body) as { action: string };
@@ -185,6 +205,8 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
   wings.failing = new Set();
   wings.installing = false;
   wings.startedAt = 0;
+  wings.logs = [];
+  wings.saveSilent = false;
   const setupToken = randomBytes(24).toString("hex");
   const config = loadConfig({
     DATABASE_URL: databaseUrl,
