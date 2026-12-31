@@ -3,7 +3,7 @@
 import { Gamepad2, LogOut, Server } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import { Logo } from "@/components/logo";
 import { ApiError, api, semApi, type User } from "@/lib/api";
@@ -22,16 +22,23 @@ export default function PainelLayout({ children }: { children: ReactNode }) {
 
   // Só a sessão vencida (401) leva ao login. Banco fora (503) ou rede caída mostram o erro com "Tentar de novo".
   // `limpar` tira o aviso enquanto lê; a tentativa automática deixa o aviso na tela até a API responder.
+  // Cada leitura tem um número e só a última começada vale: a resposta atrasada de uma anterior (a
+  // automática que ainda corria quando a pessoa tocou em Tentar de novo) não muda a tela, não agenda outra
+  // tentativa e não leva ao login.
+  const vez = useRef(0);
   const carregarConta = useCallback(
     (limpar = true) => {
+      const minha = ++vez.current;
       if (limpar) setBootError(undefined);
       api
         .me()
         .then((conta) => {
+          if (minha !== vez.current) return;
           setUser(conta);
           setBootError(undefined);
         })
         .catch((err) => {
+          if (minha !== vez.current) return;
           if (err instanceof ApiError && err.status === 401) return router.replace("/entrar");
           setBootError(
             err instanceof ApiError ? err : new ApiError(0, "erro_desconhecido", "Algo deu errado."),
