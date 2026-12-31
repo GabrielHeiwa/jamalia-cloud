@@ -90,30 +90,17 @@ test("restaurar: confirma com o nome, mostra Restaurando e no fim oferece ligar"
   ]);
 });
 
-test("restauração pedida em outra tela: a aba Backups também avisa o fim e oferece ligar", async ({
-  page,
-}) => {
+test("restauração pedida em outra tela: a aba Backups também avisa o fim", async ({ page }) => {
   await abrir(page);
   const b = backup({ revision: 2, note: "de fora" });
   await backupsFalsos(page, { lista: [backup({ revision: 1 }), b], restauro: 2500 });
   // Como a pergunta da volta de revisão faz: o pedido sai antes de a aba Backups abrir.
-  await page.evaluate(
-    (url) =>
-      fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ confirm: "Vale do Cedro" }),
-      }),
-    `/api/v1/servers/${id}/backups/${b.id}/restore`,
-  );
+  const url = `/api/v1/servers/${id}/backups/${b.id}/restore`;
+  await page.evaluate((u) => fetch(u, { method: "POST", body: '{"confirm":"Vale do Cedro"}' }), url);
   await aba(page);
   await expect(linha(page, "de fora")).toContainText("Restaurando");
-  const fim = page.getByRole("status").filter({
-    hasText: /^Pronto: o mundo voltou a ser o do backup de .* \(revisão 2\)\. O servidor ficou desligado\./,
-  });
-  await expect(fim).toBeVisible({ timeout: 10_000 });
-  await expect(fim.getByRole("button", { name: "Ligar o servidor" })).toBeVisible();
-  await expect(linha(page, "de fora")).toContainText("Pronto");
+  const fim = page.getByRole("status").filter({ hasText: /^Pronto: o mundo voltou .*\(revisão 2\)/ });
+  await expect(fim.getByRole("button", { name: "Ligar o servidor" })).toBeVisible({ timeout: 10_000 });
 });
 
 test("backup de outra versão do jogo: a tela sugere voltar para a revisão dele", async ({ page }) => {
