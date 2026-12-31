@@ -6,7 +6,7 @@ import { expect, type Page } from "@playwright/test";
 export const id = "3b051950-3272-4037-85e8-f91d18913a20";
 const machineId = "4b0f6c1e-8a51-4f0e-9a43-1f7c2d9e6a10";
 const agora = "2026-12-20T12:00:00.000Z";
-const servidor = {
+export const servidor = {
   id,
   name: "Vale do Cedro",
   machineId,
