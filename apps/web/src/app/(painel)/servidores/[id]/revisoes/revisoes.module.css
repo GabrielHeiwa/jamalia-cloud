@@ -26,6 +26,80 @@
   }
 }
 
+/*
+ * De 761 a 833 px o menu lateral fica ao lado e sobram menos de 500 px para a tabela, que precisa de
+ * uns 490: as linhas viram blocos "rótulo: valor", como no celular, e a página não ganha rolagem
+ * lateral. Autor longo quebra linha em vez de alargar a coluna.
+ */
+.lista {
+  container-type: inline-size;
+}
+
+/* Nome longo quebra, mas a coluna guarda 10 caracteres: na tabela, nome curto (dono, Painel) fica numa linha. */
+.autor {
+  overflow-wrap: anywhere;
+  min-width: 10ch;
+}
+
+/* Nos blocos, só o nome quebra: o rótulo "Autor" fica inteiro. */
+.autor::before {
+  flex: none;
+}
+
+@container (max-width: 499px) {
+  .tabela > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .tabela > tbody,
+  .tabela > tbody > tr,
+  .tabela > tbody > tr > td {
+    display: block;
+  }
+
+  .tabela > tbody > tr {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .tabela > tbody > tr:last-child {
+    border-bottom: 0;
+  }
+
+  .tabela > tbody > tr > td {
+    padding: 0;
+    border: 0;
+  }
+
+  .tabela td[data-label] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    font-size: var(--text-sm);
+  }
+
+  .tabela td[data-label]::before {
+    content: attr(data-label);
+    color: var(--ink-2);
+    font-family: var(--font);
+  }
+
+  .tabela .detalhe.detalhe {
+    padding: 0;
+  }
+
+  .tabela .linha > .acoes {
+    padding-inline: 0;
+  }
+}
+
 .linha.linha[aria-current] {
   border-bottom: 0;
   background: var(--accent-soft);
@@ -55,8 +129,8 @@
 
 /*
  * Ver e Fechar ocupam a mesma largura (o rótulo escondido reserva a de "Fechar"). A coluna do botão
- * perde o respiro da esquerda e o botão usa 12px dos lados: abrir não alarga a tabela, justa de 761 a
- * 850px, e o botão cabe inteiro na janela a partir de 761px.
+ * perde o respiro da esquerda e o botão usa 12px dos lados: abrir não alarga a tabela, justa logo acima
+ * de 833px, e o botão cabe inteiro na janela.
  */
 .alternar.alternar {
   display: inline-grid;

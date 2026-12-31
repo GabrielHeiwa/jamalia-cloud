@@ -106,12 +106,12 @@ export async function revisoesFalsas(
   let edicao = 1;
   const atual = () => revs[revs.length - 1] as (typeof revs)[number];
   const resumo = ({ config: _, ...rev }: (typeof revs)[number]) => rev;
-  function nova(config: Config, extra: { note?: string | null; restoredFrom?: number }) {
+  function nova(config: Config, extra: { note?: string | null; restoredFrom?: number; author?: string }) {
     const antes = atual();
     const rev = {
       number: antes.number + 1,
       createdAt: new Date().toISOString(),
-      author: "dono",
+      author: extra.author ?? "dono",
       note: extra.note ?? null,
       restoredFrom: extra.restoredFrom ?? null,
       commit: `c${antes.number + 1}`,
@@ -240,9 +240,9 @@ export async function revisoesFalsas(
       };
       edicao++;
     },
-    /** Outra pessoa publica uma revisão nova (em outra aba) enquanto a tela está aberta. */
-    publicarPorFora(mudanca: Partial<Config>) {
-      nova({ ...atual().config, ...mudanca }, { note: "Outra aba" });
+    /** Outra pessoa (`author`, ou "dono") publica uma revisão nova em outra aba, com a tela aberta. */
+    publicarPorFora(mudanca: Partial<Config>, author?: string) {
+      nova({ ...atual().config, ...mudanca }, { note: "Outra aba", author });
     },
     /** Outra pessoa aplica de novo a revisão mais nova, que não tinha chegado ao servidor. */
     aplicarPorFora() {

@@ -166,7 +166,7 @@ function Revisoes({
   }
 
   return (
-    <section className={`panel ${styles.join}`}>
+    <section className={`panel ${styles.join} ${css.lista}`}>
       <h2>Revisões</h2>
       <p className="muted">
         Cada publicação vira uma revisão. Voltar para uma revisão antiga muda só as configurações: o mundo
@@ -221,7 +221,7 @@ function Revisoes({
           {falha}
         </p>
       )}
-      <table className="table">
+      <table className={`table ${css.tabela}`}>
         <thead>
           <tr>
             <th>Revisão</th>
@@ -244,7 +244,9 @@ function Revisoes({
                   </span>
                 </td>
                 <td data-label="Data">{data(rev.createdAt)}</td>
-                <td data-label="Autor">{rev.author ?? "Painel"}</td>
+                <td data-label="Autor" className={css.autor}>
+                  {rev.author ?? "Painel"}
+                </td>
                 <td data-label="O que mudou">
                   <span className={css.mudou}>
                     {rev.restoredFrom
