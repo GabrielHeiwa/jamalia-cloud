@@ -38,6 +38,8 @@ export interface Config {
   firstGamePort: number;
   /** Pasta dos repositórios git de revisões, um por servidor (E2-03). */
   revisionsDir: string;
+  /** Hora do backup diário (E2-07), de 0 a 23, no fuso da API. */
+  backupDailyHour: number;
 }
 
 type Env = Record<string, string | undefined>;
@@ -66,6 +68,12 @@ function limit(env: Env, name: string, fallback: number): number {
   if (!Number.isInteger(value) || value < 0) {
     throw new Error(`Variável de ambiente ${name} precisa ser um inteiro (0 = sem limite)`);
   }
+  return value;
+}
+
+function hour(env: Env, name: string, fallback: number): number {
+  const value = limit(env, name, fallback);
+  if (value > 23) throw new Error(`Variável de ambiente ${name} precisa ser uma hora de 0 a 23`);
   return value;
 }
 
@@ -106,6 +114,7 @@ export function loadConfig(env: Env = process.env): Config {
     portCheckHost: env.PORT_CHECK_HOST?.trim() || null,
     firstGamePort: gamePort(env, "FIRST_GAME_PORT", 25565),
     revisionsDir: env.REVISIONS_DIR?.trim() || "data/revisions",
+    backupDailyHour: hour(env, "BACKUP_DAILY_HOUR", 4),
   };
 }
 
