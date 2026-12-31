@@ -153,4 +153,6 @@ Em Revisões, a tabela mostra número, data, autor e o que mudou; a revisão que
 
 ## Máquinas
 
+No detalhe da máquina, Pasta dos backups fica entre Detalhes e Configuração do Wings: diz onde os backups estão (com "o padrão" quando é a pasta dentro do Wings), um campo Pasta nova em mono com o botão Trocar a pasta e, quando há pasta escolhida, Voltar ao padrão. Caminho fora do formato aceito pela API vira aviso vermelho antes de enviar; os erros da API aparecem no mesmo lugar e o que foi digitado fica. Depois de trocar, o formulário vira os mesmos passos numerados do cadastro: baixar o `config.yml` novo, a linha do `.env` e os comandos para parar o Wings, mover os backups e ligar de novo, cada um num chip mono; Pronto fecha os passos e o arquivo sai da memória.
+
 O detalhe repete o padrão do servidor: caminho, título com estado e painel de detalhes. Depois do cadastro, a tela vira uma lista numerada de passos, com o comando em mono num chip canvas. Baixar o `config.yml` é um botão; o arquivo nunca aparece na tela.

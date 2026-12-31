@@ -13,6 +13,12 @@ export const maquinas = {
   create: (body: NewMachine) =>
     request<{ machine: Machine; wingsConfig: string }>("/machines", { method: "POST", body }),
   wingsConfig: (id: string) => request<string>(`${rota(id)}/wings-config`, { text: true }),
+  /** E2-09: `null` volta para `<dataDir>/backups`. O `wingsConfig` novo segue a mesma regra do token. */
+  setBackupDir: (id: string, backupDir: string | null) =>
+    request<{ machine: Machine; wingsConfig: string }>(`${rota(id)}/backup-dir`, {
+      method: "PUT",
+      body: { backupDir },
+    }),
 };
 
 /** Entrega o config.yml como download e solta o endereço temporário logo depois. */
