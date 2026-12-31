@@ -227,12 +227,6 @@ function Revisoes({
           {info}
         </p>
       )}
-      {falha && (
-        <p role="alert" className="notice notice-error">
-          <CircleAlert />
-          {falha}
-        </p>
-      )}
       {restaurando && (
         <div role="status" className={`notice notice-info ${css.aviso}`}>
           <RotateCw />
@@ -244,6 +238,12 @@ function Revisoes({
             Abrir Backups
           </Link>
         </div>
+      )}
+      {falha && (
+        <p role="alert" className="notice notice-error">
+          <CircleAlert />
+          {falha}
+        </p>
       )}
       <table className="table">
         <thead>
