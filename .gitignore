@@ -8,3 +8,4 @@ coverage/
 cookies.txt
 maquina.json
 config.yml
+apps/api/data/

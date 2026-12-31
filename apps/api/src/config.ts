@@ -36,6 +36,8 @@ export interface Config {
   portCheckHost: string | null;
   /** Primeira porta que o formulário sugere (padrão 25565, a do Minecraft). */
   firstGamePort: number;
+  /** Pasta dos repositórios git de revisões, um por servidor (E2-03). */
+  revisionsDir: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -103,6 +105,7 @@ export function loadConfig(env: Env = process.env): Config {
     panelOrigins: origins(env, "PANEL_ORIGINS", "http://localhost:8120,http://127.0.0.1:8120"),
     portCheckHost: env.PORT_CHECK_HOST?.trim() || null,
     firstGamePort: gamePort(env, "FIRST_GAME_PORT", 25565),
+    revisionsDir: env.REVISIONS_DIR?.trim() || "data/revisions",
   };
 }
 
