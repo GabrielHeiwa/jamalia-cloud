@@ -43,6 +43,9 @@ export interface DraftInput {
   secrets: Record<string, string | null>;
 }
 
+/** Igual à API: chave com password, passwd, secret ou token é senha. */
+export const ehSenha = (key: string) => /password|passwd|secret|token/i.test(key);
+
 export function revisoes(id: string) {
   const base = `/servers/${encodeURIComponent(id)}`;
   return {

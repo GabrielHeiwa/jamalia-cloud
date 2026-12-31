@@ -51,3 +51,40 @@ test("aceita os limites da API, como 125% de CPU e 1536 MiB de disco", async ({ 
   await expect(disco).toHaveValue("1537");
   await fotos(page, "31-limites-da-api");
 });
+
+// Rodada 2 (editor, antes no #44): senha não aparece ao renomear e chave repetida não salva.
+test("renomear uma senha nova não mostra o que foi digitado", async ({ page }) => {
+  await configuracoes(page);
+  await botao(page, "Adicionar chave").click();
+  const chave = page.getByLabel("Chave", { exact: true }).last();
+  await chave.fill("plugin.password");
+  const senha = page.getByLabel("Valor de plugin.password");
+  await expect(senha).toHaveAttribute("type", "password");
+  await senha.fill("segredo-do-plugin");
+  await chave.fill("plugin");
+  const valor = page.getByLabel("Valor de plugin", { exact: true });
+  await expect(valor).toHaveAttribute("type", "text");
+  await expect(valor).toHaveValue("");
+  await fotos(page, "33-renomear-senha");
+});
+
+test("chave repetida avisa e não salva", async ({ page }) => {
+  await configuracoes(page);
+  const salvar = botao(page, "Salvar rascunho");
+  await botao(page, "Adicionar chave").click();
+  await page.getByLabel("Chave", { exact: true }).last().fill("rcon.password");
+  await expect(
+    page.getByText("A chave rcon.password aparece duas vezes. Deixe só uma linha com ela."),
+  ).toBeVisible();
+  await page.getByLabel("Chave", { exact: true }).last().fill("motd");
+  await page.getByLabel("Valor de motd").last().fill("Outro nome");
+  await expect(page.getByText("A chave motd aparece duas vezes.")).toBeVisible();
+  await expect(page.getByLabel("Chave", { exact: true }).last()).toHaveAttribute("aria-invalid", "true");
+  await expect(salvar).toBeDisabled();
+  await fotos(page, "34-chave-repetida");
+  await page.getByRole("button", { name: "Remover motd" }).first().click();
+  await expect(page.getByText("aparece duas vezes")).toHaveCount(0);
+  await salvar.click();
+  await expect(page.getByText(/Há um rascunho salvo .* com 1 mudança\./)).toBeVisible();
+  await expect(page.getByLabel("Valor de motd")).toHaveValue("Outro nome");
+});
