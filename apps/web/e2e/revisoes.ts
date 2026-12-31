@@ -77,7 +77,14 @@ const erro = (status: number, error: string, message: string) => ({ status, json
  */
 export async function revisoesFalsas(
   page: Page,
-  opcoes: { config?: Partial<Config>; motivos?: string[]; maquinaFora?: boolean; demora?: number } = {},
+  opcoes: {
+    config?: Partial<Config>;
+    motivos?: string[];
+    maquinaFora?: boolean;
+    demora?: number;
+    /** Os backups prontos de cada revisão, que voltar manda junto. */
+    backupsDaRevisao?: (n: number) => object[];
+  } = {},
 ) {
   let maquinaFora = !!opcoes.maquinaFora;
   const revs = [
@@ -228,7 +235,9 @@ export async function revisoesFalsas(
       );
     if (corpo.version !== versao)
       return route.fulfill(erro(409, "previa_desatualizada", "Algo mudou depois da prévia. Veja de novo."));
-    return responder(nova({ ...alvo.config }, { restoredFrom: alvo.number }));
+    // Como na API, voltar traz os backups prontos da revisão de destino (vazio se não há nenhum).
+    const voltou = nova({ ...alvo.config }, { restoredFrom: alvo.number });
+    return responder(voltou && { ...voltou, backups: opcoes.backupsDaRevisao?.(alvo.number) ?? [] });
   });
 
   return {
