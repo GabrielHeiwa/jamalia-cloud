@@ -123,6 +123,7 @@ Cantos de 6 px em botões e campos, 10 px em painéis e diálogos, pílula no es
 - **Botão**: principal (índigo), comum (branco com borda), perigo (vermelho) e perigo discreto (texto vermelho com borda). Altura 36 px, ícone de 16 px à esquerda.
 - **Campo**: rótulo em cima, dica embaixo em `ink-2`, erro em aviso vermelho com ícone.
 - **Aviso** (`.notice`): informação em índigo claro, erro em vermelho claro, sempre com ícone.
+- **Erro ao carregar**: aviso de erro com o texto da API e o botão comum Tentar de novo, no lugar das barras de carregando. Uma leitura sem resposta da API em 15 s vira esse aviso ("A API não respondeu em 15 segundos..."); a tela nunca fica só carregando. Sem conexão ou sem resposta, a tela tenta de novo sozinha a cada 5 s (ou no ritmo em que já relê) e o aviso some quando a API volta. Ações como publicar e ligar não têm esse limite.
 - **Tabela**: cabeçalho discreto, linhas com borda fina, nome em negrito com detalhe abaixo.
 - **Estado** (`.status`): pílula com ponto, ver The Estado Rule.
 - **Diálogo de apagar**: título com pergunta, consequência em uma frase, campo para digitar o nome, Cancelar e Apagar.
