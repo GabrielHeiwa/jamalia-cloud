@@ -61,7 +61,7 @@ test("API sem responder • Revisões (lê uma vez só) avisa e volta sozinha qu
   await expect(aviso(page)).toHaveCount(0);
 });
 
-test("API sem responder • a entrada no painel avisa, e Tentar de novo abre quando a API responde", async ({
+test("API sem responder • a entrada no painel avisa e abre sozinha quando a API responde", async ({
   page,
 }) => {
   test.setTimeout(60_000);
@@ -73,9 +73,24 @@ test("API sem responder • a entrada no painel avisa, e Tentar de novo abre qua
   await page.setViewportSize({ width: 390, height: 844 });
   expect((await page.getByRole("button", { name: "Tentar de novo" }).boundingBox())?.height).toBe(36);
   soltar();
-  await page.getByRole("button", { name: "Tentar de novo" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Vale do Cedro" })).toBeVisible();
+  // Sem tocar em "Tentar de novo": a entrada tenta sozinha 5 s depois da falha, com o aviso na tela.
+  await expect(aviso(page)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Vale do Cedro" })).toBeVisible({
+    timeout: 10_000,
+  });
   await expect(aviso(page)).toHaveCount(0);
+});
+
+test("API sem responder • Tentar de novo lê na hora, sem esperar a próxima tentativa", async ({ page }) => {
+  test.setTimeout(60_000);
+  await abrir(page);
+  await revisoesFalsas(page);
+  const soltar = await prender(page, /\/revisions$/);
+  await page.getByRole("link", { name: "Revisões", exact: true }).click();
+  await expect(aviso(page)).toBeVisible(ate);
+  soltar();
+  await page.getByRole("button", { name: "Tentar de novo" }).click();
+  await expect(page.getByText("Revisão 1", { exact: true })).toBeVisible({ timeout: 2_000 });
 });
 
 // Guarda: já passava antes; o limite novo não pode cortar uma ação lenta.
