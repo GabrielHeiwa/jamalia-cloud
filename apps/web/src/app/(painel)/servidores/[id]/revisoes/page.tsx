@@ -77,23 +77,34 @@ function Revisoes({
   // Cada leitura também: a lista só fica em dia quando a leitura mais nova termina. Uma leitura antiga
   // que chega antes dela (por exemplo, a de depois de um 409) não destrava o aviso nem Aplicar de novo.
   const vezLeitura = useRef(0);
-  // Ver abre a configuração logo abaixo da linha. Se ela ficar fora da tela (linha perto do fim da
-  // janela, celular), a página rola só o necessário. Só ao abrir: a atualização a cada 5 s não rola nada.
-  // Se a linha e a configuração não cabem juntas na tela, a linha (com o Fechar) vai para o topo, logo
-  // abaixo da barra, e a configuração começa em seguida.
+  // Ver abre a configuração logo abaixo da linha e a página rola só o necessário, só ao abrir: a
+  // atualização a cada 5 s não rola nada. A área útil vai da barra do topo (que fica presa na tela) até
+  // o fim da janela. Em ordem de preferência:
+  // 1. linha e configuração cabem: as duas inteiras à vista (mexe só se alguma parte estiver fora);
+  // 2. cabem a linha e o título da configuração: a linha vai para logo abaixo da barra;
+  // 3. a linha sozinha é mais alta que a tela (resumo com muitos nomes): Fechar vai para logo abaixo
+  //    da barra, com o título logo depois; se nem os dois cabem juntos, o título vai para o topo.
   const detalhe = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (aberta === undefined) return;
     const caixa = detalhe.current;
     const linha = caixa?.closest("tr")?.previousElementSibling;
-    if (!caixa || !(linha instanceof HTMLElement)) return;
-    const altura = caixa.getBoundingClientRect().bottom - linha.getBoundingClientRect().top;
-    const margens =
-      Number.parseFloat(getComputedStyle(linha).scrollMarginTop) +
-      Number.parseFloat(getComputedStyle(caixa).scrollMarginBottom);
+    const titulo = caixa?.firstElementChild;
+    const fechar = linha?.querySelector("button[aria-expanded='true']");
+    if (!caixa || !(linha instanceof HTMLElement) || !titulo || !fechar) return;
+    const topo = Number.parseFloat(getComputedStyle(linha).scrollMarginTop);
+    const util = window.innerHeight - Number.parseFloat(getComputedStyle(caixa).scrollMarginBottom) - topo;
+    const l = linha.getBoundingClientRect();
+    const c = caixa.getBoundingClientRect();
+    const t = titulo.getBoundingClientRect();
+    const f = fechar.getBoundingClientRect();
     const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-    if (altura + margens <= window.innerHeight) caixa.scrollIntoView({ block: "nearest", behavior });
-    else linha.scrollIntoView({ block: "start", behavior });
+    if (c.bottom - l.top <= util) {
+      if (l.top < topo) linha.scrollIntoView({ block: "start", behavior });
+      else if (c.bottom > topo + util) caixa.scrollIntoView({ block: "nearest", behavior });
+    } else if (t.bottom - l.top <= util) linha.scrollIntoView({ block: "start", behavior });
+    else if (t.bottom - f.top <= util) fechar.scrollIntoView({ block: "start", behavior });
+    else titulo.scrollIntoView({ block: "start", behavior });
   }, [aberta]);
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!dados) return <span className="skeleton" aria-busy="true" />;
@@ -244,15 +255,17 @@ function Revisoes({
                     {rev.note && rev.number > 1 && <span className="muted">{rev.note}</span>}
                   </span>
                 </td>
-                <td>
+                <td className={css.acoes}>
+                  {/* O botão já tem a largura de "Fechar": abrir não alarga a coluna nem a página. */}
                   <button
                     type="button"
-                    className="btn"
+                    className={`btn ${css.alternar}`}
                     aria-expanded={aberta === rev.number}
                     aria-controls={aberta === rev.number ? `revisao-${rev.number}` : undefined}
                     onClick={() => setAberta(aberta === rev.number ? undefined : rev.number)}
                   >
-                    {aberta === rev.number ? "Fechar" : "Ver"}
+                    <span>{aberta === rev.number ? "Fechar" : "Ver"}</span>
+                    <span aria-hidden="true">Fechar</span>
                   </button>
                 </td>
               </tr>

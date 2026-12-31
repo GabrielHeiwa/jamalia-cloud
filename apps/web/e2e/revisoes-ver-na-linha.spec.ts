@@ -9,14 +9,29 @@ const linha = (page: Page, n: number) =>
 const titulo = (page: Page, n: number) => page.getByRole("heading", { name: `Revisão ${n}`, exact: true });
 const ver = (page: Page, n: number) => linha(page, n).getByRole("button", { name: "Ver", exact: true });
 
-/** Revisões 1 a 40: a 40 fica no topo da lista e a 1 no fim. */
-async function abrirComMuitas(page: Page, properties?: Record<string, string>) {
+/** Revisões 1 a 40: a 40 fica no topo da lista e a 1 no fim. Com `soNa`, só essa revisão leva as chaves. */
+async function abrirComMuitas(page: Page, properties?: Record<string, string>, soNa?: number) {
   await abrir(page);
   const falso = await revisoesFalsas(page);
   for (let n = 2; n <= 40; n++)
-    falso.publicarPorFora({ memoryMb: 1024 + n, ...(properties && { properties }) });
+    falso.publicarPorFora({
+      memoryMb: 1024 + n,
+      ...(properties && (soNa ?? n) === n && { properties }),
+    });
   await page.getByRole("link", { name: "Revisões" }).click();
   await expect(linha(page, 1)).toContainText("Estado do servidor ao ativar as revisões");
+}
+
+/** `quantas` chaves de server.properties com nomes como opcao-servidor-1. */
+const chaves = (quantas: number) =>
+  Object.fromEntries(Array.from({ length: quantas }, (_, i) => [`opcao-servidor-${i + 1}`, `${i}`]));
+
+/** Deixa o Ver encostado no fim da tela, mesmo quando a linha dele é mais alta que ela. */
+async function verNaBeira(page: Page, n: number) {
+  await ver(page, n).evaluate((b) =>
+    window.scrollBy({ top: b.getBoundingClientRect().bottom - window.innerHeight + 2, behavior: "instant" }),
+  );
+  await expect(ver(page, n)).toBeInViewport({ ratio: 1 });
 }
 
 /** Número da revisão da linha logo acima da configuração aberta. */
@@ -33,8 +48,11 @@ async function naBeiraDeBaixo(page: Page, n: number) {
   await expect(ver(page, n)).toBeInViewport({ ratio: 1 });
 }
 
-/** A linha clicada (com o Fechar) e o título da configuração inteiros na tela e abaixo da barra do topo. */
-async function tituloAVista(page: Page, n: number) {
+/**
+ * A linha clicada (com o Fechar) e o título da configuração inteiros na tela e abaixo da barra do topo.
+ * Com `soFechar`, a linha é mais alta que a tela: confere só o Fechar dela.
+ */
+async function tituloAVista(page: Page, n: number, soFechar = false) {
   await expect(titulo(page, n)).toBeVisible();
   // Com a configuração aberta, a linha dela também tem o texto "Revisão N"; a da revisão vem antes.
   const daRevisao = linha(page, n).first();
@@ -48,7 +66,8 @@ async function tituloAVista(page: Page, n: number) {
     .toBe(true);
   const barra = await page.getByRole("banner").boundingBox();
   const fimDaBarra = (barra?.y ?? 0) + (barra?.height ?? 0);
-  for (const alvo of [daRevisao, titulo(page, n)]) {
+  const fechar = daRevisao.getByRole("button", { name: "Fechar", exact: true });
+  for (const alvo of [soFechar ? fechar : daRevisao, fechar, titulo(page, n)]) {
     await expect(alvo).toBeInViewport({ ratio: 1 });
     expect((await alvo.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(fimDaBarra);
   }
@@ -111,4 +130,87 @@ test("a atualização automática não puxa a página de volta para a revisão a
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await expect(titulo(page, 10)).toBeAttached();
+});
+
+test("linha mais alta que a tela: Fechar e o título da configuração ficam à vista", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // A API aceita até 200 chaves; com 80 nomes, o resumo da linha sozinho passa da altura do celular.
+  await abrirComMuitas(page, chaves(80), 20);
+  await verNaBeira(page, 20);
+  await ver(page, 20).click();
+  await tituloAVista(page, 20, true);
+  await fotos(page, "65-linha-mais-alta-que-a-tela");
+});
+
+test("trocar de uma revisão grande para outra mais abaixo deixa Fechar e o título à vista", async ({
+  page,
+}) => {
+  await abrirComMuitas(page, chaves(35), 30);
+  await verNaBeira(page, 30);
+  await ver(page, 30).click();
+  await tituloAVista(page, 30);
+  // A configuração grande fecha e a página encolhe acima da linha nova: ela não pode ir para trás da barra.
+  await ver(page, 23).click();
+  await tituloAVista(page, 23);
+  await expect(titulo(page, 30)).toHaveCount(0);
+});
+
+for (const [w, h, chave] of [
+  [390, 844, "a".repeat(60)],
+  [320, 640, "motd"],
+  [844, 390, "motd"],
+] as const)
+  test(`abrir não alarga a página em ${w} × ${h} (chave de ${chave.length} letras)`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await abrirComMuitas(page, { [chave]: "x" }, 20);
+    const largura = () => page.evaluate(() => document.documentElement.scrollWidth);
+    expect(await largura()).toBe(w);
+    await ver(page, 20).click();
+    await expect(titulo(page, 20)).toBeVisible();
+    await expect(page.locator("dt").filter({ hasText: chave })).toBeVisible();
+    expect(await largura()).toBe(w);
+  });
+
+test("com movimento reduzido a página pula sem animação; sem ele, rola suave", async ({ page }) => {
+  // Anota o jeito de cada rolagem que a página pede.
+  await page.addInitScript(() => {
+    const w = window as unknown as { rolagens: string[] };
+    w.rolagens = [];
+    const jeito = (o: unknown) =>
+      typeof o === "object" && o && "behavior" in o ? String(o.behavior) : "auto";
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element, o?: boolean | ScrollIntoViewOptions) {
+      w.rolagens.push(jeito(o));
+      return original.call(this, o);
+    };
+    for (const nome of ["scrollTo", "scrollBy"] as const) {
+      const antigo = window[nome].bind(window) as (...a: unknown[]) => void;
+      window[nome] = ((...a: unknown[]) => {
+        w.rolagens.push(jeito(a[0]));
+        antigo(...a);
+      }) as typeof window.scrollTo;
+    }
+  });
+  const rolagens = () =>
+    page.evaluate(() => (window as unknown as { rolagens: string[] }).rolagens.splice(0));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await abrirComMuitas(page);
+  await naBeiraDeBaixo(page, 30);
+  await rolagens();
+  await ver(page, 30).click();
+  await tituloAVista(page, 30);
+  const reduzido = await rolagens();
+  expect(reduzido.length).toBeGreaterThan(0);
+  expect(reduzido).not.toContain("smooth");
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).not.toBe(
+    "smooth",
+  );
+
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await linha(page, 30).first().getByRole("button", { name: "Fechar", exact: true }).click();
+  await naBeiraDeBaixo(page, 25);
+  await rolagens();
+  await ver(page, 25).click();
+  await tituloAVista(page, 25);
+  expect(await rolagens()).toContain("smooth");
 });

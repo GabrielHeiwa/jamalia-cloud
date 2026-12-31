@@ -30,10 +30,18 @@
   background: var(--accent-soft);
 }
 
-/* Ao rolar até a linha aberta, desconta a barra do topo, que fica presa na tela (56px em painel.module.css). */
 .linha.linha[aria-current] {
   border-bottom: 0;
   background: var(--accent-soft);
+}
+
+/*
+ * Ao rolar até a linha aberta, o Fechar ou o título da configuração, desconta a barra do topo, que fica
+ * presa na tela (56px em painel.module.css).
+ */
+.linha.linha[aria-current],
+.linha[aria-current] button,
+.vista > :first-child {
   scroll-margin-top: calc(56px + var(--space-2));
 }
 
@@ -48,6 +56,29 @@
 
 .linha.linha[aria-current] > td {
   border-bottom: 0;
+}
+
+/*
+ * Ver e Fechar ocupam a mesma largura (o rótulo escondido reserva a de "Fechar"), e a coluna do botão
+ * perde o respiro da esquerda: abrir não alarga a tabela, que já fica justa em telas de 761 a 850px.
+ */
+.alternar.alternar {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.alternar > span {
+  grid-area: 1 / 1;
+}
+
+.alternar > [aria-hidden] {
+  visibility: hidden;
+}
+
+@media (min-width: 761px) {
+  .linha > .acoes {
+    padding-inline: 0 var(--space-2);
+  }
 }
 
 .numero {
@@ -67,16 +98,22 @@
   scroll-margin-block-end: var(--space-4);
 }
 
+/* A grade e os nomes encolhem até a largura da tela: chave longa quebra em vez de alargar a página. */
 .config {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: var(--space-3) var(--space-5);
   margin: 0;
+}
+
+.config > div {
+  min-width: 0;
 }
 
 .config dt {
   color: var(--ink-2);
   font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 .config dd {
