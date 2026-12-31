@@ -165,10 +165,16 @@ for (const [w, h, chave] of [
     await abrirComMuitas(page, { [chave]: "x" }, 20);
     const largura = () => page.evaluate(() => document.documentElement.scrollWidth);
     expect(await largura()).toBe(w);
+    // Ver e Fechar têm a mesma largura: abrir não empurra as outras colunas.
+    const botao = linha(page, 20)
+      .first()
+      .getByRole("button", { name: /^(Ver|Fechar)$/ });
+    const antes = (await botao.boundingBox())?.width;
     await ver(page, 20).click();
     await expect(titulo(page, 20)).toBeVisible();
     await expect(page.locator("dt").filter({ hasText: chave })).toBeVisible();
     expect(await largura()).toBe(w);
+    expect((await botao.boundingBox())?.width).toBe(antes);
   });
 
 test("com movimento reduzido a página pula sem animação; sem ele, rola suave", async ({ page }) => {
