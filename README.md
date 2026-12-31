@@ -102,6 +102,8 @@ O painel consulta o Wings a cada 10 segundos. A máquina fica `online` até pass
 
 Limites de cada servidor de jogo: a memória é a escolhida no formulário. CPU e disco não têm limite por padrão, e o servidor usa o que a máquina tiver. Para pôr um teto igual para todos, defina no `.env` `JAMALIA_GAME_CPU_PERCENT` (em % de um núcleo, 200 = 2 núcleos) e `JAMALIA_GAME_DISK_MB` (em MiB, 20480 = 20 GiB) e recrie a API com o Compose. Vale para servidores criados ou religados depois disso. Passado o limite de disco, o Wings desliga o servidor e não deixa ligar de novo. `0` volta a ser sem limite.
 
+Backups do mundo: o painel faz um por dia às 4 h, um antes de cada publicação e um antes de voltar para uma revisão. Ficam os 7 diários mais novos, 4 semanais (o primeiro diário de cada semana), 10 de publicação e 10 de antes de voltar; o manual só sai quando o dono apaga. Para mudar a hora, defina no `.env` `JAMALIA_BACKUP_DAILY_HOUR` (0 a 23) e, se precisar, o fuso em `JAMALIA_TZ` (padrão `UTC`, o mesmo do Wings; por exemplo `America/Sao_Paulo`), e recrie a API com o Compose. `JAMALIA_BACKUP_WAIT_SECONDS` (1 a 3600, padrão 600) é quanto publicar e voltar esperam a cópia terminar.
+
 ## Desenvolvimento
 
 ```bash
