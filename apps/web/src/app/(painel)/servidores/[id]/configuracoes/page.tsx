@@ -224,7 +224,7 @@ function montar(
   };
 }
 
-function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise<void> }) {
+function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise<unknown> }) {
   const r = useMemo(() => revisoes(id), [id]);
   const { data, error, reload } = useResource(
     // A lista só diz se a revisão mais nova já chegou ao servidor; sem ela, a tela segue.
@@ -241,6 +241,16 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
     setFalha(texto);
     setAplicar(naoAplicada);
   };
+  // Depois de publicar, salvar ou descartar, o rascunho na tela é o de antes até a leitura nova dar
+  // certo: nada de aviso, Publicar ou formulário que dependa dele.
+  const [leitura, setLeitura] = useState<"ok" | "lendo" | "falhou">("ok");
+  const velha = leitura !== "ok";
+  async function ler(...junto: Promise<unknown>[]) {
+    setLeitura("lendo");
+    const [ok] = await Promise.all([reload(), ...junto]);
+    setLeitura(ok ? "ok" : "falhou");
+    return ok;
+  }
   if (error && !data) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!data) return <span className="skeleton" aria-busy="true" />;
   const [draft, versions, lista] = data;
@@ -249,7 +259,19 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
   return (
     <section className={`panel ${styles.join}`}>
       <h2>Configurações</h2>
-      {draft.saved ? (
+      {leitura === "falhou" && (
+        <div role="status" className={`notice ${css.draft}`}>
+          <CircleAlert />
+          <span>
+            Não deu para ler o rascunho depois da mudança, então a tela pode estar desatualizada. Atualizar só
+            lê de novo; não repete a mudança.
+          </span>
+          <button type="button" className="btn" onClick={() => ler()}>
+            Atualizar
+          </button>
+        </div>
+      )}
+      {velha ? null : draft.saved ? (
         <div className={`notice notice-info ${css.draft}`}>
           <FilePen />
           <span>
@@ -268,7 +290,7 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
               } catch (err) {
                 avisar(err instanceof Error ? err.message : "Não foi possível descartar.");
               }
-              await reload();
+              await ler();
             }}
           >
             Descartar
@@ -292,7 +314,7 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
         </p>
       )}
       {/* Logo depois da falha ao publicar, o aviso de erro abaixo já diz isso com o mesmo link. */}
-      {noServidor != null && noServidor !== draft.baseRevision && !aplicar && (
+      {noServidor != null && noServidor !== draft.baseRevision && !aplicar && !velha && (
         <p className="notice notice-error">
           <CircleAlert />
           <span>
@@ -316,29 +338,42 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
           </span>
         </p>
       )}
-      <Formulario
-        key={`${draft.baseRevision}-${draft.updatedAt}`}
-        draft={draft}
-        versions={versions}
-        onSave={async (body) => {
-          await r.save(body);
-          setInfo("Rascunho salvo.");
-          avisar("");
-          await reload();
-        }}
-      />
+      <fieldset className={css.trava} disabled={velha} aria-busy={leitura === "lendo" || undefined}>
+        <Formulario
+          key={`${draft.baseRevision}-${draft.updatedAt}`}
+          draft={draft}
+          versions={versions}
+          onSave={async (body) => {
+            await r.save(body);
+            setInfo("Rascunho salvo.");
+            avisar("");
+            await ler();
+          }}
+        />
+      </fieldset>
       <ConfirmarMudancas
         open={aberto}
         title="Publicar o rascunho?"
         comparison={nova ?? draft}
         confirmLabel="Publicar"
         withNote
+        // Com o rascunho velho, a prévia da janela pode não valer mais: Publicar espera a leitura nova.
+        travado={
+          leitura === "lendo"
+            ? "Lendo o rascunho de novo. Publicar volta quando a leitura terminar."
+            : leitura === "falhou"
+              ? "A leitura do rascunho de agora falhou, então esta prévia pode estar velha. Cancele e use Atualizar antes de publicar."
+              : undefined
+        }
         onClose={() => {
           setAberto(false);
           setNova(undefined);
         }}
         onConfirm={async (confirmDowngrade, note) => {
           const previa = nova ?? draft;
+          // Publicar usa o rascunho: o "Rascunho salvo." de antes deixa de valer, dê certo ou não.
+          setInfo("");
+          let lido = false;
           try {
             const p = await r.publish({
               baseRevision: previa.baseRevision,
@@ -360,16 +395,22 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
             }
             setNova(undefined);
             // A prévia mudou (outra gravação ou outra revisão): a janela fica aberta com a nova.
-            if (err instanceof ApiError && DESATUALIZADA.has(err.code))
+            // Sem a leitura nova, não há prévia nova para conferir: a mensagem não promete uma.
+            if (err instanceof ApiError && DESATUALIZADA.has(err.code)) {
+              lido = true;
+              const ok = await ler(atualizar());
               throw new Error(
-                "O rascunho mudou depois que você abriu esta janela. Confira a prévia nova e publique de novo.",
+                ok
+                  ? "O rascunho mudou depois que você abriu esta janela. Confira a prévia nova e publique de novo."
+                  : "O rascunho mudou depois que você abriu esta janela. Nada foi publicado.",
               );
+            }
             if (!(err instanceof ApiError && err.code === "revisao_nao_aplicada")) throw err;
             avisar(err.message, true);
             setAberto(false);
           } finally {
             // O topo mostra na hora o estado depois do reinício, sem esperar a próxima leitura.
-            await Promise.all([reload(), atualizar()]);
+            if (!lido) await ler(atualizar());
           }
         }}
       >

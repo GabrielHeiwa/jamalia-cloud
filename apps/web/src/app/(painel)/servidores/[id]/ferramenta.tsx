@@ -11,7 +11,7 @@ import { Secoes } from "./secoes";
 import styles from "./servidor.module.css";
 
 /** `atualizar` relê o estado do topo na hora, como depois de publicar com reinício. */
-type Conteudo = (server: Server, atualizar: () => Promise<void>) => ReactNode;
+type Conteudo = (server: Server, atualizar: () => Promise<unknown>) => ReactNode;
 
 export function Ferramenta({ children }: { children: Conteudo }) {
   const { id } = useParams<{ id: string }>();

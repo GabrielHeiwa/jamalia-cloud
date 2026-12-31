@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleAlert, CircleCheck, RotateCw } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import type { ServerState } from "@/lib/api";
 import { ApiError } from "@/lib/api";
@@ -53,7 +53,7 @@ function Revisoes({
 }: {
   id: string;
   state: ServerState;
-  atualizar: () => Promise<void>;
+  atualizar: () => Promise<unknown>;
 }) {
   const r = useMemo(() => revisoes(id), [id]);
   const carregar = useCallback(async () => {
@@ -68,6 +68,12 @@ function Revisoes({
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
   const [aplicando, setAplicando] = useState(false);
+  // Depois de aplicar ou voltar, a lista na tela é a de antes até uma leitura nova dar certo: nada de
+  // aviso, selo "No servidor" ou botão que dependa dela.
+  const [lista, setLista] = useState<"ok" | "lendo" | "falhou">("ok");
+  const velha = lista !== "ok";
+  // Cada ação ganha um número: só a mais nova muda a mensagem. (A lista antiga já é ignorada pelo useResource.)
+  const vezAcao = useRef(0);
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!dados) return <span className="skeleton" aria-busy="true" />;
   const { currentRevision: atual, appliedRevision, revisions, configs } = dados;
@@ -80,6 +86,7 @@ function Revisoes({
   }
 
   async function acao(job: () => Promise<string>) {
+    const minha = ++vezAcao.current;
     setInfo("");
     setFalha("");
     let texto = "";
@@ -91,9 +98,17 @@ function Revisoes({
     }
     // Voltar e aplicar podem reiniciar o servidor: o topo mostra o estado de agora. A mensagem só
     // aparece com a lista nova, para a tela não mostrar o sucesso junto com o aviso de pendência.
-    await Promise.all([reload(), atualizar()]);
+    await ler();
+    if (minha !== vezAcao.current) return;
     setInfo(texto);
     setFalha(erro);
+  }
+
+  /** Lê a lista e o topo de novo. Se a leitura falha, a tela só oferece ler de novo, sem repetir nada. */
+  async function ler() {
+    setLista("lendo");
+    const [ok] = await Promise.all([reload(), atualizar()]);
+    setLista(ok ? "ok" : "falhou");
   }
 
   /** O botão do aviso fica travado enquanto o pedido corre: um clique duplo manda um pedido só. */
@@ -123,7 +138,7 @@ function Revisoes({
         Cada publicação vira uma revisão. Voltar para uma revisão antiga muda só as configurações: o mundo
         fica como está.
       </p>
-      {appliedRevision !== atual && state !== "installing" && (
+      {appliedRevision !== atual && state !== "installing" && (aplicando || !velha) && (
         <div
           role={aplicando ? "status" : "alert"}
           className={`notice ${aplicando ? "notice-info" : "notice-error"} ${css.aviso}`}
@@ -137,12 +152,27 @@ function Revisoes({
           <button
             type="button"
             className="btn"
-            disabled={aplicando}
+            disabled={aplicando || velha}
             aria-busy={aplicando || undefined}
             onClick={aplicarDeNovo}
           >
             Aplicar de novo
           </button>
+        </div>
+      )}
+      {velha && !aplicando && (
+        <div role="status" className={`notice ${css.aviso}`}>
+          {lista === "lendo" ? <RotateCw /> : <CircleAlert />}
+          <span>
+            {lista === "lendo"
+              ? "Atualizando a lista de revisões."
+              : "Não deu para ler a lista de revisões depois da mudança, então ela pode estar desatualizada. Atualizar só lê a lista; não repete a mudança."}
+          </span>
+          {lista === "falhou" && (
+            <button type="button" className="btn" onClick={ler}>
+              Atualizar a lista
+            </button>
+          )}
         </div>
       )}
       {info && (
@@ -173,7 +203,9 @@ function Revisoes({
               <td>
                 <span className={css.numero}>
                   <strong>Revisão {rev.number}</strong>
-                  {rev.number === appliedRevision && <span className="status status-ok">No servidor</span>}
+                  {rev.number === appliedRevision && !velha && (
+                    <span className="status status-ok">No servidor</span>
+                  )}
                 </span>
               </td>
               <td data-label="Data">{data(rev.createdAt)}</td>
@@ -206,6 +238,7 @@ function Revisoes({
               <button
                 type="button"
                 className="btn btn-primary"
+                disabled={velha}
                 onClick={() =>
                   r.diff(aberta).then(
                     (diff) => setVoltar({ n: aberta, diff }),
@@ -261,7 +294,9 @@ function Revisoes({
               );
             }
             setRepetir(undefined);
+            setAplicando(true);
             await acao(async () => texto);
+            setAplicando(false);
           }}
         >
           <p>
