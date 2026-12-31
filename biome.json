@@ -6,7 +6,7 @@
   "linter": { "enabled": true, "rules": { "preset": "recommended" } },
   "overrides": [
     {
-      "includes": ["apps/api/test/reconstruir-antes.test.ts"],
+      "includes": ["apps/api/test/reconstruir-antes.test.ts", "apps/api/test/rodada3.test.ts"],
       "formatter": { "enabled": false },
       "assist": { "actions": { "source": { "organizeImports": "off" } } }
     }

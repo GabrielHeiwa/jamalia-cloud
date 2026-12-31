@@ -21,7 +21,15 @@ import {
 import { JAVA_IMAGES, latestBuild, listVersions, PaperUnavailable } from "../servers/paper.js";
 import { requireUser } from "./auth.js";
 import { apiError, ErrorBody } from "./errors.js";
-import { Comparison, effectOf, Nullable, publicConfig, ServerConfig, withRevisions } from "./revisions.js";
+import {
+  Comparison,
+  Nullable,
+  previewOf,
+  publicConfig,
+  type RevisionTarget,
+  ServerConfig,
+  withRevisions,
+} from "./revisions.js";
 
 const Params = Type.Object({ serverId: Type.String({ format: "uuid" }) });
 const Draft = Type.Intersect([
@@ -105,18 +113,18 @@ export const draftRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> 
     openSecrets(key, row.secretsEncrypted, revisionContext(row.serverId, row.number));
 
   /** O rascunho (ou a revisão atual) com as diferenças e o efeito contado da revisão aplicada. */
-  async function draftView(serverId: string, key: Buffer, current: RevisionRow) {
+  async function draftView({ machine, key, current, ...target }: RevisionTarget) {
+    const serverId = target.server.id;
     const server = (await db.select().from(servers).where(eq(servers.id, serverId)))[0] as Server;
     const [draft] = await db.select().from(serverDrafts).where(eq(serverDrafts.serverId, serverId));
     const config = draft?.config ?? current.config;
     const secrets = draft
       ? openSecrets(key, draft.secretsEncrypted, draftContext(serverId))
       : secretsOf(key, current);
+    const version = draftVersion(current, server.appliedRevision, draft);
     return {
-      ...(await effectOf(db, key, { server, current }, config, secrets)),
+      ...(await previewOf(db, { server, machine, key, current }, config, secrets, version)),
       saved: Boolean(draft),
-      baseRevision: current.number,
-      version: draftVersion(current, server.appliedRevision, draft),
       config: publicConfig(config, secrets),
       updatedAt: draft?.updatedAt.toISOString() ?? null,
       updatedBy: draft?.updatedBy ?? null,
@@ -143,10 +151,7 @@ export const draftRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> 
   app.get(
     "/servers/:serverId/draft",
     { schema: { params: Params, response: { 200: Draft, ...Errors } } },
-    async (request, reply) =>
-      withRevisions(deps, reply, request.params.serverId, ({ server, key, current }) =>
-        draftView(server.id, key, current),
-      ),
+    async (request, reply) => withRevisions(deps, reply, request.params.serverId, draftView),
   );
 
   app.put(
@@ -157,7 +162,7 @@ export const draftRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> 
       const input = request.body as Static<typeof DraftInput>;
       const found = problem(input);
       if (found) return apiError(reply, 400, ...found);
-      return withRevisions(deps, reply, request.params.serverId, ({ server, key }) =>
+      return withRevisions(deps, reply, request.params.serverId, ({ server, key, machine }) =>
         // Na fila do servidor: publicar não lê um rascunho pela metade.
         serial(server.id, async () => {
           const current = (await latestRevision(db, server.id)) as RevisionRow;
@@ -208,7 +213,7 @@ export const draftRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> 
             .insert(serverDrafts)
             .values({ serverId: server.id, ...values })
             .onConflictDoUpdate({ target: serverDrafts.serverId, set: values });
-          return draftView(server.id, key, current);
+          return draftView({ server, machine, key, current });
         }),
       );
     },
