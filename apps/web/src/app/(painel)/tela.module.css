@@ -65,10 +65,9 @@
   align-items: center;
 }
 
-/* No celular, quem quebra linha é o texto: "Tentar de novo" fica inteiro numa linha só. */
+/* No celular, quem quebra linha é o texto: "Tentar de novo" não encolhe e fica numa linha só. */
 .error > :global(.btn) {
   flex: none;
-  white-space: nowrap;
 }
 
 .errorText {
