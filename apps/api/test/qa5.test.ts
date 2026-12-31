@@ -66,7 +66,8 @@ const revs = (id = h.serverId) =>
   db.select().from(serverRevisions).where(eq(serverRevisions.serverId, id)).orderBy(asc(serverRevisions.number));
 const restarts = () => wings.calls.filter((c) => c.includes("restart")).length;
 const powers = () => wings.calls.filter((c) => c.startsWith("POST /power"));
-const sent = () => wings.calls.filter((c) => c.startsWith("POST")).length;
+// Sem contar o backup do mundo antes de publicar (comandos de salvar e a cópia).
+const sent = () => wings.calls.filter((c) => /^POST (?!\/commands|\/backup)/.test(c)).length;
 const dir = () => join(h.config.revisionsDir, h.serverId);
 const gitChain = (commit: string) =>
   execFileSync("git", ["-C", dir(), "rev-list", "--first-parent", "--reverse", commit], { encoding: "utf8" })

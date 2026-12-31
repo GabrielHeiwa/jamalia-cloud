@@ -213,9 +213,9 @@ describe("publicar e voltar o que a prévia mostrou", () => {
     h = await prepare(PROPERTIES);
     wings.state = "running";
     await save(change);
-    wings.down = true;
+    wings.failing.add("/sync");
     expect((await publish()).statusCode).toBe(502);
-    wings.down = false;
+    wings.failing.clear();
     const seen = (await save({ ...change, cpuPercent: 130 })).json();
     const published = await publish({ baseRevision: 2, version: seen.version });
     expect([seen.needs, published.json().applied]).toEqual([needs, applied]);
