@@ -13,8 +13,69 @@
   overflow-wrap: anywhere;
 }
 
-.linha[aria-current] {
+/*
+ * Ver abre a configuração numa linha logo abaixo da revisão. A linha aberta e a configuração formam
+ * um bloco só: mesma cor (também com o mouse em cima) e sem borda entre as duas. A classe repetida
+ * vence a cor de hover da tabela, que é global.
+ */
+
+/* No celular cada linha da tabela vira um bloco com respiro; o detalhe usa só o respiro da célula. */
+@media (max-width: 760px) {
+  .detalhe.detalhe {
+    padding: 0;
+  }
+}
+
+.linha.linha[aria-current] {
+  border-bottom: 0;
   background: var(--accent-soft);
+}
+
+/* Ao rolar até a linha aberta, o Fechar ou o título da configuração, desconta a barra do topo, que fica
+   presa na tela (56px em painel.module.css). */
+.linha.linha[aria-current],
+.linha[aria-current] button,
+.vista > :first-child {
+  scroll-margin-top: calc(56px + var(--space-2));
+}
+
+.detalhe.detalhe,
+.detalhe.detalhe:hover,
+.linha.linha[aria-current]:hover {
+  background: var(--accent-soft);
+}
+
+.detalhe.detalhe > td {
+  padding: 0 var(--space-4) var(--space-4);
+}
+
+.linha.linha[aria-current] > td {
+  border-bottom: 0;
+}
+
+/*
+ * Ver e Fechar ocupam a mesma largura (o rótulo escondido reserva a de "Fechar"). A coluna do botão
+ * perde o respiro da esquerda e o botão usa 12px dos lados: abrir não alarga a tabela, justa de 761 a
+ * 850px, e o botão cabe inteiro na janela a partir de 761px.
+ */
+.alternar.alternar {
+  display: inline-grid;
+  justify-items: center;
+  padding-inline: var(--space-3);
+}
+
+.alternar > span {
+  grid-area: 1 / 1;
+}
+
+.alternar > [aria-hidden] {
+  visibility: hidden;
+}
+
+@media (min-width: 761px) {
+  .linha > .acoes {
+    padding-inline: 0 var(--space-2);
+  }
 }
 
 .numero {
@@ -30,12 +91,14 @@
   padding: var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--canvas);
+  background: var(--surface);
+  scroll-margin-block-end: var(--space-4);
 }
 
+/* A grade e os nomes encolhem até a largura da tela: chave longa quebra em vez de alargar a página. */
 .config {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: var(--space-3) var(--space-5);
   margin: 0;
 }
@@ -43,6 +106,7 @@
 .config dt {
   color: var(--ink-2);
   font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 .config dd {

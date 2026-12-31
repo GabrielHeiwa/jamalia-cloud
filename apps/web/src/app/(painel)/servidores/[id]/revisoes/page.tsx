@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleAlert, CircleCheck, RotateCw } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import type { ServerState } from "@/lib/api";
 import { ApiError } from "@/lib/api";
@@ -77,6 +77,36 @@ function Revisoes({
   // Cada leitura também: a lista só fica em dia quando a leitura mais nova termina. Uma leitura antiga
   // que chega antes dela (por exemplo, a de depois de um 409) não destrava o aviso nem Aplicar de novo.
   const vezLeitura = useRef(0);
+  // Ver abre a configuração logo abaixo da linha e a página rola só o necessário, só ao abrir: a
+  // atualização a cada 5 s não rola nada. A área útil vai da barra do topo (que fica presa na tela) até
+  // o fim da janela. Em ordem de preferência:
+  // 1. linha e configuração cabem: as duas inteiras à vista (mexe só se alguma parte estiver fora);
+  // 2. cabem a linha e o título da configuração: a linha vai para logo abaixo da barra;
+  // 3. nem a linha e o título cabem juntos (resumo com muitos nomes): Fechar vai para logo abaixo
+  //    da barra, com o título também à vista;
+  // 4. nem Fechar e título cabem juntos: só o título vai para logo abaixo da barra (Fechar fica acima).
+  const detalhe = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (aberta === undefined) return;
+    const caixa = detalhe.current;
+    const linha = caixa?.closest("tr")?.previousElementSibling;
+    const titulo = caixa?.firstElementChild;
+    const fechar = linha?.querySelector("button[aria-expanded='true']");
+    if (!caixa || !(linha instanceof HTMLElement) || !titulo || !fechar) return;
+    const topo = Number.parseFloat(getComputedStyle(linha).scrollMarginTop);
+    const util = window.innerHeight - Number.parseFloat(getComputedStyle(caixa).scrollMarginBottom) - topo;
+    const l = linha.getBoundingClientRect();
+    const c = caixa.getBoundingClientRect();
+    const t = titulo.getBoundingClientRect();
+    const f = fechar.getBoundingClientRect();
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    if (c.bottom - l.top <= util) {
+      if (l.top < topo) linha.scrollIntoView({ block: "start", behavior });
+      else if (c.bottom > topo + util) caixa.scrollIntoView({ block: "nearest", behavior });
+    } else if (t.bottom - l.top <= util) linha.scrollIntoView({ block: "start", behavior });
+    else if (t.bottom - f.top <= util) fechar.scrollIntoView({ block: "start", behavior });
+    else titulo.scrollIntoView({ block: "start", behavior });
+  }, [aberta]);
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!dados) return <span className="skeleton" aria-busy="true" />;
   const { currentRevision: atual, appliedRevision, revisions, configs } = dados;
@@ -203,79 +233,93 @@ function Revisoes({
         </thead>
         <tbody>
           {revisions.map((rev, i) => (
-            <tr key={rev.number} className={css.linha} aria-current={aberta === rev.number || undefined}>
-              <td>
-                <span className={css.numero}>
-                  <strong>Revisão {rev.number}</strong>
-                  {rev.number === appliedRevision && !velha && (
-                    <span className="status status-ok">No servidor</span>
-                  )}
-                </span>
-              </td>
-              <td data-label="Data">{data(rev.createdAt)}</td>
-              <td data-label="Autor">{rev.author ?? "Painel"}</td>
-              <td data-label="O que mudou">
-                <span className={css.mudou}>
-                  {rev.restoredFrom
-                    ? `Voltou para a revisão ${rev.restoredFrom}`
-                    : resumo(
-                        configs.get(revisions[i + 1]?.number ?? 0),
-                        configs.get(rev.number) as ServerConfig,
-                      )}
-                  {rev.note && rev.number > 1 && <span className="muted">{rev.note}</span>}
-                </span>
-              </td>
-              <td>
-                <button type="button" className="btn" onClick={() => setAberta(rev.number)}>
-                  Ver
-                </button>
-              </td>
-            </tr>
+            <Fragment key={rev.number}>
+              <tr className={css.linha} aria-current={aberta === rev.number || undefined}>
+                <td>
+                  <span className={css.numero}>
+                    <strong>Revisão {rev.number}</strong>
+                    {rev.number === appliedRevision && !velha && (
+                      <span className="status status-ok">No servidor</span>
+                    )}
+                  </span>
+                </td>
+                <td data-label="Data">{data(rev.createdAt)}</td>
+                <td data-label="Autor">{rev.author ?? "Painel"}</td>
+                <td data-label="O que mudou">
+                  <span className={css.mudou}>
+                    {rev.restoredFrom
+                      ? `Voltou para a revisão ${rev.restoredFrom}`
+                      : resumo(
+                          configs.get(revisions[i + 1]?.number ?? 0),
+                          configs.get(rev.number) as ServerConfig,
+                        )}
+                    {rev.note && rev.number > 1 && <span className="muted">{rev.note}</span>}
+                  </span>
+                </td>
+                <td className={css.acoes}>
+                  {/* O botão já tem a largura de "Fechar": abrir não alarga a coluna nem a página. */}
+                  <button
+                    type="button"
+                    className={`btn ${css.alternar}`}
+                    aria-expanded={aberta === rev.number}
+                    aria-controls={aberta === rev.number ? `revisao-${rev.number}` : undefined}
+                    onClick={() => setAberta(aberta === rev.number ? undefined : rev.number)}
+                  >
+                    <span>{aberta === rev.number ? "Fechar" : "Ver"}</span>
+                    <span aria-hidden="true">Fechar</span>
+                  </button>
+                </td>
+              </tr>
+              {aberta === rev.number && vista && (
+                <tr className={css.detalhe}>
+                  <td colSpan={5}>
+                    <div id={`revisao-${aberta}`} ref={detalhe} className={css.vista}>
+                      <div className={styles.row}>
+                        <h3>Revisão {aberta}</h3>
+                        {aberta !== atual && (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={velha}
+                            onClick={() =>
+                              r.diff(aberta).then(
+                                (diff) => setVoltar({ n: aberta, diff }),
+                                (err: Error) => setFalha(err.message),
+                              )
+                            }
+                          >
+                            Voltar para esta
+                          </button>
+                        )}
+                      </div>
+                      <dl className={css.config}>
+                        {AJUSTES.map((key) => (
+                          <div key={key}>
+                            <dt>{NOMES[key]}</dt>
+                            <dd className="mono">{valor({ key }, vista[key])}</dd>
+                          </div>
+                        ))}
+                        {Object.entries(vista.properties).map(([key, value]) => (
+                          <div key={key}>
+                            <dt className="mono">{key}</dt>
+                            <dd className="mono">{value || "(vazio)"}</dd>
+                          </div>
+                        ))}
+                        {vista.secretKeys.map((key) => (
+                          <div key={key}>
+                            <dt className="mono">{key}</dt>
+                            <dd>Senha guardada</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </Fragment>
           ))}
         </tbody>
       </table>
-      {vista && aberta !== undefined && (
-        <div className={css.vista}>
-          <div className={styles.row}>
-            <h3>Revisão {aberta}</h3>
-            {aberta !== atual && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={velha}
-                onClick={() =>
-                  r.diff(aberta).then(
-                    (diff) => setVoltar({ n: aberta, diff }),
-                    (err: Error) => setFalha(err.message),
-                  )
-                }
-              >
-                Voltar para esta
-              </button>
-            )}
-          </div>
-          <dl className={css.config}>
-            {AJUSTES.map((key) => (
-              <div key={key}>
-                <dt>{NOMES[key]}</dt>
-                <dd className="mono">{valor({ key }, vista[key])}</dd>
-              </div>
-            ))}
-            {Object.entries(vista.properties).map(([key, value]) => (
-              <div key={key}>
-                <dt className="mono">{key}</dt>
-                <dd className="mono">{value || "(vazio)"}</dd>
-              </div>
-            ))}
-            {vista.secretKeys.map((key) => (
-              <div key={key}>
-                <dt className="mono">{key}</dt>
-                <dd>Senha guardada</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
       {repetir && (
         <ConfirmarMudancas
           open
