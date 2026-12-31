@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleAlert, CircleCheck } from "lucide-react";
+import { CircleAlert, CircleCheck, RotateCw } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import type { ServerState } from "@/lib/api";
@@ -67,6 +67,7 @@ function Revisoes({
   const [repetir, setRepetir] = useState<{ mostrada: number; previa: PreviaNova }>();
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
+  const [aplicando, setAplicando] = useState(false);
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!dados) return <span className="skeleton" aria-busy="true" />;
   const { currentRevision: atual, appliedRevision, revisions, configs } = dados;
@@ -81,13 +82,38 @@ function Revisoes({
   async function acao(job: () => Promise<string>) {
     setInfo("");
     setFalha("");
+    let texto = "";
+    let erro = "";
     try {
-      setInfo(await job());
+      texto = await job();
     } catch (err) {
-      setFalha(err instanceof Error ? err.message : "Não deu certo. Tente de novo.");
+      erro = err instanceof Error ? err.message : "Não deu certo. Tente de novo.";
     }
-    // Voltar e aplicar podem reiniciar o servidor: o topo mostra o estado de agora.
+    // Voltar e aplicar podem reiniciar o servidor: o topo mostra o estado de agora. A mensagem só
+    // aparece com a lista nova, para a tela não mostrar o sucesso junto com o aviso de pendência.
     await Promise.all([reload(), atualizar()]);
+    setInfo(texto);
+    setFalha(erro);
+  }
+
+  /** O botão do aviso fica travado enquanto o pedido corre: um clique duplo manda um pedido só. */
+  async function aplicarDeNovo() {
+    setAplicando(true);
+    try {
+      await acao(async () => {
+        try {
+          return await aplicar({ revision: atual });
+        } catch (err) {
+          // Outra publicação entrou ou o efeito mudou: nada foi aplicado; a janela mostra a prévia nova.
+          const agora = previaNova(err);
+          if (!agora) throw semMemoria(err, atual);
+          setRepetir({ mostrada: atual, previa: agora });
+          return "";
+        }
+      });
+    } finally {
+      setAplicando(false);
+    }
   }
 
   return (
@@ -98,25 +124,22 @@ function Revisoes({
         fica como está.
       </p>
       {appliedRevision !== atual && state !== "installing" && (
-        <div role="alert" className={`notice notice-error ${css.aviso}`}>
-          <CircleAlert />
-          <span>A revisão {atual} foi publicada, mas ainda não chegou ao servidor.</span>
+        <div
+          role={aplicando ? "status" : "alert"}
+          className={`notice ${aplicando ? "notice-info" : "notice-error"} ${css.aviso}`}
+        >
+          {aplicando ? <RotateCw /> : <CircleAlert />}
+          <span>
+            {aplicando
+              ? `Aplicando a revisão ${atual} no servidor. Se ele precisar reiniciar, pode levar até 3 minutos.`
+              : `A revisão ${atual} foi publicada, mas ainda não chegou ao servidor.`}
+          </span>
           <button
             type="button"
             className="btn"
-            onClick={() =>
-              acao(async () => {
-                try {
-                  return await aplicar({ revision: atual });
-                } catch (err) {
-                  // Outra publicação entrou ou o efeito mudou: nada foi aplicado; a janela mostra a prévia nova.
-                  const agora = previaNova(err);
-                  if (!agora) throw semMemoria(err, atual);
-                  setRepetir({ mostrada: atual, previa: agora });
-                  return "";
-                }
-              })
-            }
+            disabled={aplicando}
+            aria-busy={aplicando || undefined}
+            onClick={aplicarDeNovo}
           >
             Aplicar de novo
           </button>
