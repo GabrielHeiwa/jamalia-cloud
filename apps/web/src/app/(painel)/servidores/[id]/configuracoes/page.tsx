@@ -2,7 +2,7 @@
 
 import { CircleAlert, CircleCheck, FilePen, Plus, X } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
 import { ApiError, api, type MinecraftVersion } from "@/lib/api";
 import { type Draft, type DraftInput, ehSenha, type Preview, previaNova, revisoes } from "@/lib/api/revisoes";
@@ -245,10 +245,14 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
   // certo: nada de aviso, Publicar ou formulário que dependa dele.
   const [leitura, setLeitura] = useState<"ok" | "lendo" | "falhou">("ok");
   const velha = leitura !== "ok";
+  // Cada leitura ganha um número, como em Revisões: a tela só destrava quando a mais nova termina.
+  // Uma leitura antiga que chega antes dela (Salvar e Descartar em curso juntos) não destrava nada.
+  const vezLeitura = useRef(0);
   async function ler(...junto: Promise<unknown>[]) {
+    const minha = ++vezLeitura.current;
     setLeitura("lendo");
     const [ok] = await Promise.all([reload(), ...junto]);
-    setLeitura(ok ? "ok" : "falhou");
+    if (minha === vezLeitura.current) setLeitura(ok ? "ok" : "falhou");
     return ok;
   }
   if (error && !data) return <ErroAoCarregar error={error} onRetry={reload} />;
@@ -357,12 +361,14 @@ function Configuracoes({ id, atualizar }: { id: string; atualizar: () => Promise
         comparison={nova ?? draft}
         confirmLabel="Publicar"
         withNote
-        // Se a leitura depois de um 409 falha, a prévia da janela pode não valer mais: Publicar trava.
-        // Enquanto a leitura corre, o envio ainda não terminou e Publicar já está travado por ele.
+        // A janela pode abrir com Salvar ou Descartar ainda em curso: quando a leitura nova começa, a
+        // prévia é a do rascunho de antes. Publicar trava até a leitura terminar, ou de vez se ela falha.
         travado={
-          leitura === "falhou"
-            ? "A leitura do rascunho de agora falhou, então esta prévia pode estar velha. Cancele e use Atualizar antes de publicar."
-            : undefined
+          leitura === "lendo"
+            ? "Lendo o rascunho de novo. Publicar volta quando a leitura terminar."
+            : leitura === "falhou"
+              ? "A leitura do rascunho de agora falhou, então esta prévia pode estar velha. Cancele e use Atualizar antes de publicar."
+              : undefined
         }
         onClose={() => {
           setAberto(false);
