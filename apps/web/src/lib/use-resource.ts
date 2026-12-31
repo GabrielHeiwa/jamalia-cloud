@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError } from "./api";
+import { ApiError, semApi } from "./api";
 
 type Resource<T> = { data?: T; error?: ApiError; loading: boolean; reload: () => Promise<boolean> };
 
@@ -49,6 +49,15 @@ export function useResource<T>(load: () => Promise<T>, everyMs?: number): Resour
     const timer = setInterval(() => void reload(), everyMs);
     return () => clearInterval(timer);
   }, [reload, everyMs]);
+
+  // Sem leitura repetida, uma primeira leitura que não alcançou a API (sem conexão ou sem
+  // resposta) tenta de novo sozinha 5 s depois de cada falha, até a tela ter o dado: quando a API volta,
+  // a tela volta sem precisar de "Tentar de novo". Com o dado na tela, nada é lido de novo sem pedir.
+  useEffect(() => {
+    if (everyMs || data !== undefined || !semApi(error)) return;
+    const timer = setTimeout(() => void reload(), 5_000);
+    return () => clearTimeout(timer);
+  }, [everyMs, data, error, reload]);
 
   return { data, error, loading, reload };
 }
