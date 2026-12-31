@@ -32,10 +32,8 @@ const linhaDeCima = (page: Page, n: number) =>
     (el) => el.closest("tr")?.previousElementSibling?.querySelector("strong")?.textContent ?? "",
   );
 
-/**
- * Deixa a linha encostada no fim da tela (sem rolar, a configuração abriria inteira abaixo dela) ou,
- * com `alvo` = Ver, o Ver encostado no fim, mesmo quando a linha dele é mais alta que a tela.
- */
+// Deixa a linha encostada no fim da tela (sem rolar, a configuração abriria inteira abaixo dela) ou,
+// com `alvo` = Ver, o Ver encostado no fim, mesmo quando a linha dele é mais alta que a tela.
 async function naBeiraDeBaixo(page: Page, n: number, alvo = linha(page, n)) {
   await alvo.evaluate((el) =>
     window.scrollBy({ top: el.getBoundingClientRect().bottom - window.innerHeight + 2, behavior: "instant" }),
@@ -43,10 +41,8 @@ async function naBeiraDeBaixo(page: Page, n: number, alvo = linha(page, n)) {
   await expect(ver(page, n)).toBeInViewport({ ratio: 1 });
 }
 
-/**
- * A linha clicada (com o Fechar) e o título da configuração inteiros na tela e abaixo da barra do topo.
- * Linha mais alta que a tela: com `so` = "fechar", confere o Fechar e o título; com "titulo", só o título.
- */
+// A linha clicada (com o Fechar) e o título da configuração inteiros na tela e abaixo da barra do topo.
+// Linha mais alta que a tela: com `so` = "fechar", Fechar logo abaixo da barra e o título; "titulo", só ele.
 async function tituloAVista(page: Page, n: number, so?: "fechar" | "titulo") {
   await expect(titulo(page, n)).toBeVisible();
   // Com a configuração aberta, a linha dela também tem o texto "Revisão N"; a da revisão vem antes.
@@ -63,9 +59,12 @@ async function tituloAVista(page: Page, n: number, so?: "fechar" | "titulo") {
   const fimDaBarra = (barra?.y ?? 0) + (barra?.height ?? 0);
   const fechar = daRevisao.getByRole("button", { name: "Fechar", exact: true });
   const cabeca = page.locator(`#revisao-${n} > :first-child`); // o título com Voltar para esta
-  for (const alvo of [...(so === "titulo" ? [] : [so ? fechar : daRevisao, fechar]), cabeca]) {
+  const alvos = [...(so === "titulo" ? [] : [so ? fechar : daRevisao, fechar]), cabeca];
+  for (const alvo of alvos) {
     await expect(alvo).toBeInViewport({ ratio: 1 });
-    expect((await alvo.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(fimDaBarra);
+    const y = (await alvo.boundingBox())?.y ?? 0;
+    expect(y).toBeGreaterThanOrEqual(fimDaBarra);
+    if (so && alvo === alvos[0]) expect(y, "logo abaixo da barra").toBeLessThan(fimDaBarra + 16);
   }
 }
 
@@ -79,12 +78,8 @@ test("Ver abre a configuração logo abaixo da linha, sem sair da tela, e Fechar
   const c = await page.locator("#revisao-30").boundingBox();
   expect((page.viewportSize()?.height ?? 0) - (c?.y ?? 0) - (c?.height ?? 0)).toBeCloseTo(16, 0);
   expect(await linhaDeCima(page, 30)).toBe("Revisão 30");
-  await expect(
-    page
-      .locator("dt")
-      .filter({ hasText: /^Memória$/ })
-      .locator("xpath=following-sibling::dd[1]"),
-  ).toHaveText("1.054 MiB");
+  const memoria = page.locator("dt", { hasText: /^Memória$/ }).locator("xpath=following-sibling::dd[1]");
+  await expect(memoria).toHaveText("1.054 MiB");
   const fechar = linha(page, 30).getByRole("button", { name: "Fechar", exact: true });
   await expect(fechar).toHaveAttribute("aria-expanded", "true");
   await fotos(page, "64-ver-na-linha");
@@ -122,10 +117,7 @@ test("a atualização automática não puxa a página de volta para a revisão a
   await expect(titulo(page, 10)).toBeInViewport();
   await page.evaluate(() => window.scrollTo(0, 0));
   // O topo da página se atualiza a cada 5 s; a página tem que ficar onde a pessoa deixou.
-  const leitura = page.waitForRequest((req) => /\/api\/v1\/servers\/[^/]+$/.test(req.url()), {
-    timeout: 8000,
-  });
-  await leitura;
+  await page.waitForRequest((req) => /\/api\/v1\/servers\/[^/]+$/.test(req.url()), { timeout: 8000 });
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await expect(titulo(page, 10)).toBeAttached();
@@ -157,9 +149,7 @@ test("em 761 px o botão da linha cabe inteiro na janela, fechado e aberto", asy
   }
 });
 
-test("trocar de uma revisão grande para outra mais abaixo deixa Fechar e o título à vista", async ({
-  page,
-}) => {
+test("trocar da revisão grande para outra mais abaixo deixa Fechar e título à vista", async ({ page }) => {
   await abrirComMuitas(page, chaves(35), 30);
   await naBeiraDeBaixo(page, 30, ver(page, 30));
   await ver(page, 30).click();
@@ -168,6 +158,21 @@ test("trocar de uma revisão grande para outra mais abaixo deixa Fechar e o tít
   await ver(page, 23).click();
   await tituloAVista(page, 23);
   await expect(titulo(page, 30)).toHaveCount(0);
+});
+
+test("janela 20 px mais alta que linha e configuração: a área útil desconta a barra", async ({ page }) => {
+  await abrirComMuitas(page);
+  await ver(page, 30).click();
+  // Linha mais configuração, medidas juntas (a rolagem suave pode estar andando).
+  const bloco = await page.locator("#revisao-30").evaluate((c) => {
+    const l = c.closest("tr")?.previousElementSibling?.getBoundingClientRect().top ?? 0;
+    return c.getBoundingClientRect().bottom - l;
+  });
+  await linha(page, 30).first().getByRole("button", { name: "Fechar", exact: true }).click();
+  await page.setViewportSize({ width: 1280, height: Math.round(bloco) + 20 });
+  await naBeiraDeBaixo(page, 30);
+  await ver(page, 30).click();
+  await tituloAVista(page, 30);
 });
 
 for (const [w, h, chave] of [
@@ -223,9 +228,8 @@ test("com movimento reduzido a página pula sem animação; sem ele, rola suave"
   const reduzido = await rolagens();
   expect(reduzido.length).toBeGreaterThan(0);
   expect(reduzido).not.toContain("smooth");
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).not.toBe(
-    "smooth",
-  );
+  const css = await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior);
+  expect(css).not.toBe("smooth");
 
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await linha(page, 30).first().getByRole("button", { name: "Fechar", exact: true }).click();

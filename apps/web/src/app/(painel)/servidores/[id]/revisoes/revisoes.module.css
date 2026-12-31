@@ -26,25 +26,20 @@
   }
 }
 
-.detalhe.detalhe {
-  background: var(--accent-soft);
-}
-
 .linha.linha[aria-current] {
   border-bottom: 0;
   background: var(--accent-soft);
 }
 
-/*
- * Ao rolar até a linha aberta, o Fechar ou o título da configuração, desconta a barra do topo, que fica
- * presa na tela (56px em painel.module.css).
- */
+/* Ao rolar até a linha aberta, o Fechar ou o título da configuração, desconta a barra do topo, que fica
+   presa na tela (56px em painel.module.css). */
 .linha.linha[aria-current],
 .linha[aria-current] button,
 .vista > :first-child {
   scroll-margin-top: calc(56px + var(--space-2));
 }
 
+.detalhe.detalhe,
 .detalhe.detalhe:hover,
 .linha.linha[aria-current]:hover {
   background: var(--accent-soft);
