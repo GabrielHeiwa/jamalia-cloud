@@ -1,8 +1,8 @@
-// Apoio dos testes de revisões: Wings de mentira, dono logado e um servidor pronto.
+// Apoio dos testes de revisões: Paper e Wings de mentira, dono logado e um servidor pronto.
 // ATENÇÃO: prepare() apaga o banco de DATABASE_URL; só aceita o descartável do ci-local (local, _test).
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,6 +29,37 @@ const disposable = /^postgres(ql)?:\/\/[^@/]*@(127\.0\.0\.1|localhost)(:\d+)?\/\
 if (!disposable.test(databaseUrl)) throw new Error("Estes testes apagam o banco: use o do ci-local");
 export const { db, pool } = createDb(databaseUrl);
 
+/** Build estável mais novo de cada versão no Paper de mentira; o jar vem no formato do oficial. */
+export const PAPER: Record<string, { java: number; build: number }> = {
+  "26.1": { java: 25, build: 40 },
+  "1.21.4": { java: 21, build: 232 },
+  "1.20.6": { java: 21, build: 151 },
+};
+export const jarOf = (version: string, build: number) => ({
+  url: `https://fill-data.papermc.io/v1/objects/${String(build).padStart(64, "a")}/paper-${version}-${build}.jar`,
+  sha256: String(build).padStart(64, "0"),
+});
+const paper = createServer((request, response) => {
+  const latest = /^\/v3\/projects\/paper\/versions\/([^/]+)\/builds\/latest$/.exec(request.url ?? "")?.[1];
+  const found = latest ? PAPER[latest] : undefined;
+  const body =
+    request.url === "/v3/projects/paper/versions"
+      ? {
+          versions: Object.entries(PAPER).map(([id, { java }]) => ({
+            version: { id, java: { version: { minimum: java } } },
+          })),
+        }
+      : latest && found
+        ? (({ url, sha256 }) => ({
+            id: found.build,
+            channel: "STABLE",
+            downloads: { "server:default": { url, checksums: { sha256 } } },
+          }))(jarOf(latest, found.build))
+        : undefined;
+  response
+    .writeHead(body ? 200 : 404, { "content-type": "application/json" })
+    .end(JSON.stringify(body ?? {}));
+});
 const temps: string[] = [];
 afterAll(() => Promise.all(temps.map((dir) => rm(dir, { recursive: true, force: true }))));
 async function tempDir() {
@@ -73,13 +104,20 @@ const wingsServer = createServer((request, response) => {
   });
 });
 
+const listen = (server: Server) =>
+  new Promise<number>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)),
+  );
+let paperPort = 0;
 export async function start() {
   await runMigrations(db);
-  await new Promise<void>((resolve) => wingsServer.listen(0, "127.0.0.1", resolve));
+  await listen(wingsServer);
+  paperPort = await listen(paper);
 }
 
 export async function stop() {
   await new Promise((resolve) => wingsServer.close(resolve));
+  await new Promise((resolve) => paper.close(resolve));
   await pool.end();
 }
 
@@ -111,6 +149,7 @@ export async function prepare(serverProperties?: string): Promise<Harness> {
     SETUP_TOKEN: setupToken,
     LOG_LEVEL: "silent",
     SECRET_KEY: randomBytes(32).toString("hex"),
+    PAPER_API_URL: `http://127.0.0.1:${paperPort}`,
     REVISIONS_DIR: await tempDir(),
   });
   const app = await buildApp({ config, db });
