@@ -42,7 +42,7 @@ async function naBeiraDeBaixo(page: Page, n: number, alvo = linha(page, n)) {
 }
 
 // A linha clicada (com o Fechar) e o título da configuração inteiros na tela e abaixo da barra do topo.
-// Linha mais alta que a tela: com `so` = "fechar", Fechar logo abaixo da barra e o título; "titulo", só ele.
+// Linha e título não cabem juntos: `so` = "fechar", Fechar logo abaixo da barra e o título; "titulo", só ele.
 async function tituloAVista(page: Page, n: number, so?: "fechar" | "titulo") {
   await expect(titulo(page, n)).toBeVisible();
   // Com a configuração aberta, a linha dela também tem o texto "Revisão N"; a da revisão vem antes.
@@ -123,14 +123,14 @@ test("a atualização automática não puxa a página de volta para a revisão a
   await expect(titulo(page, 10)).toBeAttached();
 });
 
-// A API aceita até 200 chaves, nomes de 100 letras e valores de 1000: o resumo da linha passa da tela.
+// A API aceita até 200 chaves, nomes de 100 letras e valores de 1000: linha e título não cabem juntos.
 const longa = { [`a${"b".repeat(99)}`]: "V".repeat(1000) };
 for (const [w, h, chave, so, foto, nome] of [
   [390, 844, chaves(80), "fechar", "65-linha-mais-alta-que-a-tela", "Fechar e o título ficam à vista"],
   [844, 390, longa, "fechar", "65-nome-longo-deitado", "idem, com nome de 100 letras e valor de 1000"],
   [844, 390, chaves(35), "titulo", "65-so-o-titulo", "Fechar longe do título: só o título vai para cima"],
 ] as const)
-  test(`linha mais alta que a tela em ${w} × ${h}: ${nome}`, async ({ page }) => {
+  test(`linha e título não cabem juntos em ${w} × ${h}: ${nome}`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     await abrirComMuitas(page, chave, 20);
     await naBeiraDeBaixo(page, 20, ver(page, 20));

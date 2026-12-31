@@ -82,8 +82,8 @@ function Revisoes({
   // o fim da janela. Em ordem de preferência:
   // 1. linha e configuração cabem: as duas inteiras à vista (mexe só se alguma parte estiver fora);
   // 2. cabem a linha e o título da configuração: a linha vai para logo abaixo da barra;
-  // 3. a linha sozinha é mais alta que a tela (resumo com muitos nomes): Fechar vai para logo abaixo
-  //    da barra, com o título logo depois;
+  // 3. nem a linha e o título cabem juntos (resumo com muitos nomes): Fechar vai para logo abaixo
+  //    da barra, com o título também à vista;
   // 4. nem Fechar e título cabem juntos: só o título vai para logo abaixo da barra (Fechar fica acima).
   const detalhe = useRef<HTMLDivElement>(null);
   useEffect(() => {
