@@ -69,9 +69,15 @@ test("API sem responder • a entrada no painel avisa e abre sozinha quando a AP
   const soltar = await prender(page, "**/api/v1/auth/me");
   await page.reload();
   await expect(aviso(page)).toBeVisible(ate);
-  // No celular, o texto do aviso quebra linha e o botão fica numa linha só (36 px de altura).
+  // No celular, o texto do aviso quebra linha e "Tentar de novo" fica numa linha só. A altura do botão é
+  // fixa (36 px), então a prova conta as linhas do texto dentro dele.
   await page.setViewportSize({ width: 390, height: 844 });
-  expect((await page.getByRole("button", { name: "Tentar de novo" }).boundingBox())?.height).toBe(36);
+  const linhasDoBotao = await page.getByRole("button", { name: "Tentar de novo" }).evaluate((botao) => {
+    const texto = document.createRange();
+    texto.selectNodeContents(botao);
+    return new Set([...texto.getClientRects()].map((r) => Math.round(r.top))).size;
+  });
+  expect(linhasDoBotao).toBe(1);
   soltar();
   // Sem tocar em "Tentar de novo": a entrada tenta sozinha 5 s depois da falha, com o aviso na tela.
   await expect(aviso(page)).toBeVisible();
