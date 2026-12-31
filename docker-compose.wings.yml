@@ -33,6 +33,12 @@ services:
         source: ${JAMALIA_WINGS_DIR:?defina JAMALIA_WINGS_DIR no arquivo .env}
         target: ${JAMALIA_WINGS_DIR}
         bind: { create_host_path: false }
+      # Pasta dos backups do mundo, também com o mesmo caminho dentro e fora. Sem
+      # JAMALIA_BACKUP_DIR, é a pasta backups dentro de JAMALIA_WINGS_DIR. Também precisa existir.
+      - type: bind
+        source: ${JAMALIA_BACKUP_DIR:-${JAMALIA_WINGS_DIR}/backups}
+        target: ${JAMALIA_BACKUP_DIR:-${JAMALIA_WINGS_DIR}/backups}
+        bind: { create_host_path: false }
     networks: [panel, games]
     # Só nesta máquina (127.0.0.1) enquanto não houver HTTPS.
     ports:

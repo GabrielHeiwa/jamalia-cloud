@@ -1,0 +1,1 @@
+ALTER TABLE "infra"."machines" ADD COLUMN "backup_dir" text;

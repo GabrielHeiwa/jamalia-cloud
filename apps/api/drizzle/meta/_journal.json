@@ -57,6 +57,13 @@
       "when": 1798727368682,
       "tag": "0007_backups",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798732043533,
+      "tag": "0008_pasta-dos-backups",
+      "breakpoints": true
     }
   ]
 }

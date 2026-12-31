@@ -26,6 +26,7 @@ import {
   serverBackups,
   servers,
 } from "../db/schema.js";
+import { backupDirOf } from "../machines/wings-config.js";
 import { serial } from "../revisions/store.js";
 import { WingsRejected, WingsUnavailable } from "../servers/wings.js";
 import { requireUser } from "./auth.js";
@@ -74,10 +75,6 @@ export const Backup = Type.Object({
     }),
   ),
 });
-
-/** A pasta de backups da máquina (E2-09): o `backup_directory` do config.yml do Wings. */
-export const backupDirOf = (machine: typeof machines.$inferSelect) =>
-  `${machine.dataDir.replace(/\/+$/, "")}/backups`;
 
 export const backupRoutes: FastifyPluginAsyncTypebox<{ db: Db; config: Config }> = async (
   app,

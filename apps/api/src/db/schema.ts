@@ -56,6 +56,8 @@ export const machines = infra.table("machines", {
   sftpPort: integer("sftp_port").notNull(),
   /** Pasta da máquina onde o Wings guarda dados e mundos. */
   dataDir: text("data_dir").notNull(),
+  /** Pasta dos backups escolhida pelo dono (E2-09); `null`: `<dataDir>/backups`. */
+  backupDir: text("backup_dir"),
   /** Parte pública do token: o Wings se identifica com "<tokenId>.<token>". */
   tokenId: text("token_id").notNull().unique(),
   /** Token cifrado com SECRET_KEY (AES-256-GCM); nunca fica em texto puro no banco. */
