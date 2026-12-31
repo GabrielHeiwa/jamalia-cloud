@@ -113,7 +113,7 @@ function Backups({ id }: { id: string }) {
             className="input"
             value={nota}
             maxLength={200}
-            onChange={(e) => setNota(e.target.value.replace(/[\r\n]/g, " "))}
+            onChange={(e) => setNota(e.target.value)}
             placeholder="Ex.: antes de instalar o plugin novo"
           />
         </div>
