@@ -83,9 +83,14 @@ export async function addRevision(
       message: input.message,
     });
   let commit = await write(head);
+  // A cadeia inteira precisa seguir: uma revisão por commit, a nova logo depois de `head`.
+  const intact = async () => {
+    const chain = await repos.chain(serverId, commit);
+    return chain?.length === number && (chain.at(-2) ?? null) === head;
+  };
   // A pasta pode sumir entre a conferência e o commit: o git recomeça sem as revisões de antes.
   // Aí a cadeia volta do banco e a revisão entra por cima; se nem assim seguir, nada fica gravado.
-  for (let tries = 0; head !== null && (await repos.parent(serverId, commit)) !== head; tries++) {
+  for (let tries = 0; !(await intact()); tries++) {
     await repos.remove(serverId).catch(() => {});
     if (tries) throw new HistoryUnavailable("o git das revisões perdeu a cadeia");
     head = await rebuild(db, repos, key, serverId);
@@ -122,11 +127,23 @@ function messageOf(row: RevisionRow) {
   return row.note ?? "publica o rascunho";
 }
 
+/** Refaz o git a partir do banco; se a primeira tentativa falhar, tenta mais uma vez do zero. */
+async function rebuild(db: Db, repos: RevisionRepos, key: Buffer, serverId: string) {
+  try {
+    return await rebuildOnce(db, repos, key, serverId);
+  } catch (error) {
+    if (!(error instanceof HistoryUnavailable)) throw error;
+    return rebuildOnce(db, repos, key, serverId);
+  }
+}
+
 /**
  * Refaz o git do servidor a partir do banco, um commit por revisão, e aponta as linhas para os
- * commits novos. Se algo falhar, a pasta sai de novo e a próxima tentativa recomeça do zero.
+ * commits novos. Antes de mexer no banco, confere o pai de cada commit e a cadeia inteira: a
+ * pasta pode sumir no meio, e o git recomeçaria sem as revisões de antes. Se algo falhar, a
+ * pasta sai de novo e a próxima tentativa recomeça do zero.
  */
-async function rebuild(db: Db, repos: RevisionRepos, key: Buffer, serverId: string) {
+async function rebuildOnce(db: Db, repos: RevisionRepos, key: Buffer, serverId: string) {
   const rows = await db
     .select()
     .from(serverRevisions)
@@ -144,6 +161,10 @@ async function rebuild(db: Db, repos: RevisionRepos, key: Buffer, serverId: stri
         message: messageOf(row),
       });
       commits.push(commit);
+    }
+    const last = commits.at(-1);
+    if (last && JSON.stringify(await repos.chain(serverId, last)) !== JSON.stringify(commits)) {
+      throw new HistoryUnavailable("o git refeito não tem a cadeia inteira do banco");
     }
     await db.transaction(async (tx) => {
       for (const [i, row] of rows.entries()) {
