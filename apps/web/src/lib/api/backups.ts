@@ -40,5 +40,15 @@ export function backups(id: string) {
     list: () => request<Backups>(base),
     /** Manual (E2-08): só sai quando o dono apaga. Responde com o backup ainda `creating`. */
     create: (note?: string) => request<Backup>(base, { method: "POST", body: note ? { note } : {} }),
+    /** G-06: `confirm` é o nome que o dono digitou; a API recusa com 422 se não for igual. */
+    restore: (backupId: string, confirm: string) =>
+      request<Backup>(`${base}/${encodeURIComponent(backupId)}/restore`, {
+        method: "POST",
+        body: { confirm },
+      }),
+    remove: (backupId: string, confirm: string) =>
+      request<void>(`${base}/${encodeURIComponent(backupId)}?${new URLSearchParams({ confirm })}`, {
+        method: "DELETE",
+      }),
   };
 }

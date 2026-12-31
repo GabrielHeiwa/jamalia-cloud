@@ -1,8 +1,11 @@
 "use client";
 
-import { CircleAlert, CircleCheck, DatabaseBackup } from "lucide-react";
-import { type FormEvent, useCallback, useMemo, useState } from "react";
+import { ArchiveRestore, CircleAlert, CircleCheck, DatabaseBackup, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { ErroAoCarregar } from "@/components/carregando";
+import { ConfirmarNome } from "@/components/confirmar-nome";
+import { ApiError, api, type Server } from "@/lib/api";
 import { type Backup, backups } from "@/lib/api/backups";
 import { tamanho } from "@/lib/formato";
 import { useResource } from "@/lib/use-resource";
@@ -44,7 +47,11 @@ function Estado({ b, restaurando }: { b: Backup; restaurando: boolean }) {
   );
 }
 
-function Backups({ id }: { id: string }) {
+/** "o backup de 20/12/2026, 01:05 (revisão 3)": como as janelas e os avisos chamam um backup. */
+const qual = (x: Backup) => `o backup de ${data(x.createdAt)}${x.revision ? ` (revisão ${x.revision})` : ""}`;
+
+function Backups({ server, atualizar }: { server: Server; atualizar: () => Promise<unknown> }) {
+  const { id } = server;
   const b = useMemo(() => backups(id), [id]);
   const [rapido, setRapido] = useState(false);
   // Enquanto uma cópia ou restauração corre, a lista é lida a cada 3 s; senão, a cada 30 s.
@@ -64,6 +71,24 @@ function Backups({ id }: { id: string }) {
   const [enviando, setEnviando] = useState(false);
   const [info, setInfo] = useState("");
   const [falha, setFalha] = useState("");
+  const [pedido, setPedido] = useState<{ acao: "restaurar" | "apagar"; x: Backup }>();
+  // Restauração pedida nesta tela: quando a lista disser que acabou, a tela avisa e oferece ligar.
+  const [acompanhar, setAcompanhar] = useState<Backup>();
+  const [ligar, setLigar] = useState(false);
+  // 409 `versao_diferente`: o backup é de outra versão do jogo; a tela sugere voltar para a revisão dele.
+  const [outra, setOutra] = useState<number>();
+
+  useEffect(() => {
+    if (!acompanhar || !dados || dados.restoring === acompanhar.id) return;
+    const fim = dados.backups.find((x) => x.id === acompanhar.id)?.lastRestore?.status;
+    if (fim === "restoring") return;
+    setAcompanhar(undefined);
+    void atualizar();
+    if (fim === "done") {
+      setInfo(`Pronto: o mundo voltou a ser o d${qual(acompanhar)}. O servidor ficou desligado.`);
+      setLigar(true);
+    } else setFalha(`A restauração d${qual(acompanhar)} não terminou. Confira o servidor antes de ligar.`);
+  }, [acompanhar, dados, atualizar]);
 
   if (error && !dados) return <ErroAoCarregar error={error} onRetry={reload} />;
   if (!dados) return <span className="skeleton" aria-busy="true" />;
@@ -87,6 +112,45 @@ function Backups({ id }: { id: string }) {
       await reload();
       setEnviando(false);
     }
+  }
+
+  /** Restaurar ou apagar, depois de o dono digitar o nome do servidor (G-06). */
+  async function confirmar(typed: string) {
+    if (!pedido) return;
+    const { acao, x } = pedido;
+    try {
+      if (acao === "apagar") await b.remove(x.id, typed);
+      else await b.restore(x.id, typed);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === "versao_diferente")) throw err;
+      setPedido(undefined);
+      setInfo("");
+      setFalha(err.message);
+      setOutra((err.body as { revision?: number | null } | undefined)?.revision ?? undefined);
+      return;
+    }
+    setPedido(undefined);
+    setFalha("");
+    setOutra(undefined);
+    setLigar(false);
+    setInfo(
+      acao === "apagar"
+        ? `Pronto: ${qual(x)} foi apagado.`
+        : `Restaurando ${qual(x)}. Se o servidor estiver ligado, ele desliga antes. Isso pode levar alguns minutos.`,
+    );
+    await Promise.all([reload(), atualizar()]);
+    if (acao === "restaurar") setAcompanhar(x);
+  }
+
+  async function ligarAgora() {
+    setLigar(false);
+    try {
+      await api.power(id, "start");
+      setInfo("Ligando o servidor.");
+    } catch (err) {
+      setFalha(err instanceof Error ? err.message : "Não deu para ligar. Tente de novo.");
+    }
+    await atualizar();
   }
 
   return (
@@ -127,16 +191,26 @@ function Backups({ id }: { id: string }) {
         </button>
       </form>
       {info && (
-        <p role="status" className="notice notice-info">
+        <div role="status" className={`notice notice-info ${css.aviso}`}>
           <CircleCheck />
-          {info}
-        </p>
+          <span>{info}</span>
+          {ligar && server.state === "offline" && (
+            <button type="button" className="btn" onClick={ligarAgora}>
+              Ligar o servidor
+            </button>
+          )}
+        </div>
       )}
       {falha && (
-        <p role="alert" className="notice notice-error">
+        <div role="alert" className={`notice notice-error ${css.aviso}`}>
           <CircleAlert />
-          {falha}
-        </p>
+          <span>{falha}</span>
+          {outra && (
+            <Link className="btn" href={`/servidores/${encodeURIComponent(id)}/revisoes`}>
+              Abrir Revisões
+            </Link>
+          )}
+        </div>
       )}
       <table className="table">
         <thead>
@@ -146,12 +220,13 @@ function Backups({ id }: { id: string }) {
             <th>Tipo</th>
             <th>Tamanho</th>
             <th>Estado</th>
+            <th aria-label="Ações" />
           </tr>
         </thead>
         <tbody>
           {dados.backups.length === 0 && (
             <tr>
-              <td colSpan={5} className="muted">
+              <td colSpan={6} className="muted">
                 Ainda não há backups. O primeiro diário sai às {dados.dailyHour}h, ou faça um agora.
               </td>
             </tr>
@@ -177,14 +252,60 @@ function Backups({ id }: { id: string }) {
               <td data-label="Estado">
                 <Estado b={x} restaurando={dados.restoring === x.id} />
               </td>
+              <td>
+                <div className={css.acoes}>
+                  {x.status === "ready" && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={!!dados.restoring}
+                      onClick={() => setPedido({ acao: "restaurar", x })}
+                    >
+                      <ArchiveRestore />
+                      Restaurar
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-quiet-danger"
+                    disabled={x.status === "creating" || dados.restoring === x.id}
+                    onClick={() => setPedido({ acao: "apagar", x })}
+                  >
+                    <Trash2 />
+                    Apagar
+                  </button>
+                </div>
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+      {pedido && (
+        <ConfirmarNome
+          key={`${pedido.acao}-${pedido.x.id}`}
+          title={pedido.acao === "apagar" ? "Apagar este backup?" : "Restaurar este backup?"}
+          name={server.name}
+          danger={pedido.acao === "apagar"}
+          confirmLabel={pedido.acao === "apagar" ? "Apagar o backup" : "Restaurar o backup"}
+          busyLabel={pedido.acao === "apagar" ? "Apagando…" : "Restaurando…"}
+          onClose={() => setPedido(undefined)}
+          onConfirm={confirmar}
+        >
+          <p>
+            {pedido.acao === "apagar"
+              ? `O arquivo d${qual(pedido.x)} sai da máquina e da lista. Não dá para desfazer.`
+              : `O mundo e os arquivos do servidor voltam a ser os d${qual(pedido.x)}: o que foi criado depois some. Se o servidor estiver ligado, ele desliga antes e fica desligado no fim. As configurações continuam as da revisão que está no servidor.`}
+          </p>
+        </ConfirmarNome>
+      )}
     </section>
   );
 }
 
 export default function BackupsPage() {
-  return <Ferramenta>{(server) => <Backups id={server.id} key={server.id} />}</Ferramenta>;
+  return (
+    <Ferramenta>
+      {(server, atualizar) => <Backups server={server} atualizar={atualizar} key={server.id} />}
+    </Ferramenta>
+  );
 }
