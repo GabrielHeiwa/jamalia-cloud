@@ -957,6 +957,11 @@ paths:
         - `publish`: os 10 mais novos. `before_revert`: os 10 mais novos.
         - `manual`: nunca sai sozinho; só quando o dono apaga.
         Um backup automático que falhou sai quando outro do mesmo tipo fica pronto.
+
+        O diário sai uma vez por dia, na hora `dailyHour`. Se a API estava fora do ar nessa
+        hora, sai assim que ela voltar; se a máquina não responde ao painel há mais de 1 min,
+        espera ela voltar. Um diário que falhou é tentado de novo depois de 1 h, até 3 vezes
+        no dia. A limpeza roda cada vez que um backup fica pronto.
       x-status: implementado
       responses:
         "200":
@@ -970,7 +975,7 @@ paths:
                   backups: { type: array, items: { $ref: "#/components/schemas/Backup" } }
                   restoring: { type: [string, "null"], format: uuid, description: "Backup sendo restaurado agora; `null` se nenhum" }
                   directory: { type: string, description: "Pasta de backups em uso na máquina (a escolhida ou `<dataDir>/backups`)" }
-                  dailyHour: { type: integer, minimum: 0, maximum: 23, description: "Hora do backup diário, no fuso da API (`BACKUP_DAILY_HOUR`, padrão 4)" }
+                  dailyHour: { type: integer, minimum: 0, maximum: 23, description: "Hora do backup diário, no fuso da API (`BACKUP_DAILY_HOUR`, padrão 4; fuso em `TZ`, no Compose `UTC`, o mesmo do Wings)" }
                   retention:
                     type: object
                     required: [daily, weekly, publish, before_revert]

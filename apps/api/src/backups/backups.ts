@@ -1,4 +1,4 @@
-import { and, eq, or } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
 import type { Db } from "../db/client.js";
 import {
@@ -112,7 +112,7 @@ async function fail(db: Db, id: string, failure: (typeof backupFailures)[number]
 export async function startBackup(
   db: Db,
   target: BackupTarget,
-  input: { kind: (typeof backupKinds)[number]; note?: string | null; weekly?: boolean },
+  input: { kind: (typeof backupKinds)[number]; note?: string | null; weekly?: boolean; createdAt?: Date },
   log: FastifyBaseLogger,
 ): Promise<BackupRow> {
   const { server } = target;
@@ -125,6 +125,7 @@ export async function startBackup(
         serverId: server.id,
         kind: input.kind,
         weekly: input.weekly ?? false,
+        createdAt: input.createdAt,
         note: input.note ?? null,
         revision: server.appliedRevision,
         minecraftVersion: server.minecraftVersion,
@@ -226,7 +227,7 @@ export async function finishBackup(
   // A gravação volta antes de o backup ficar pronto: quem espera por ele (publicar, voltar)
   // só segue com o jogo salvando de novo.
   if (backup.savePaused) await resumeSaving({ ...target, server }, log);
-  await db
+  const [marked] = await db
     .update(serverBackups)
     .set({
       status: ok ? "ready" : "failed",
@@ -243,8 +244,51 @@ export async function finishBackup(
           and(eq(serverBackups.status, "failed"), eq(serverBackups.failure, "sem_resposta")),
         ),
       ),
-    );
+    )
+    .returning({ status: serverBackups.status });
+  if (marked?.status === "ready") {
+    await prune(db, { ...target, server }, log).catch((error: unknown) => {
+      log.warn({ err: error, server: server.id }, "não deu para apagar os backups antigos");
+    });
+  }
   return true;
+}
+
+/**
+ * Apaga o que passou da conta (E2-07, E2-08), contando só os prontos de cada servidor: os 7
+ * diários mais novos, os 4 semanais mais novos (mesmo fora dos 7), os 10 mais novos de
+ * publicação e de antes de voltar. Manual nunca sai sozinho. Um automático que falhou sai
+ * quando outro mais novo do mesmo tipo está pronto. Nada que esteja sendo restaurado sai.
+ */
+export async function prune(db: Db, target: BackupTarget, log: FastifyBaseLogger): Promise<number> {
+  const rows = await db
+    .select()
+    .from(serverBackups)
+    .where(eq(serverBackups.serverId, target.server.id))
+    .orderBy(desc(serverBackups.createdAt));
+  const ready = rows.filter((row) => row.status === "ready");
+  const keep = new Set<string>();
+  for (const kind of ["daily", "publish", "before_revert"] as const) {
+    for (const row of ready.filter((r) => r.kind === kind).slice(0, RETENTION[kind])) keep.add(row.id);
+  }
+  const weekly = ready.filter((row) => row.kind === "daily" && row.weekly).slice(0, RETENTION.weekly);
+  for (const row of weekly) keep.add(row.id);
+  const gone = rows.filter((row) => {
+    if (row.kind === "manual" || row.restoreStatus === "restoring") return false;
+    if (row.status === "ready") return !keep.has(row.id);
+    const newest = ready.find((r) => r.kind === row.kind);
+    return row.status === "failed" && newest !== undefined && newest.createdAt > row.createdAt;
+  });
+  let removed = 0;
+  for (const row of gone) {
+    try {
+      await removeBackup(db, target, row);
+      removed++;
+    } catch (error) {
+      log.warn({ err: error, backup: row.id }, "não deu para apagar um backup antigo");
+    }
+  }
+  return removed;
 }
 
 /** Apaga o arquivo na máquina e a linha. Arquivo que já não existe não impede. */

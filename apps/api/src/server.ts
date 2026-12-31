@@ -1,4 +1,5 @@
 import { buildApp } from "./app.js";
+import { startBackupSchedule } from "./backups/schedule.js";
 import { loadConfig } from "./config.js";
 import { createDb, runMigrations } from "./db/client.js";
 import { startMachineMonitor } from "./machines/monitor.js";
@@ -15,12 +16,15 @@ pool.on("error", (error) =>
 );
 
 const stopMonitor = config.secretKey ? startMachineMonitor(db, config.secretKey, app.log) : () => {};
+// Backup diário, limpeza dos presos (E2-07). A retenção roda quando cada backup fica pronto.
+const stopBackups = config.secretKey ? startBackupSchedule(db, config, config.secretKey, app.log) : () => {};
 if (!config.secretKey)
   app.log.warn("SECRET_KEY não definida: cadastro e estado das máquinas ficam desligados");
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     stopMonitor();
+    stopBackups();
     await app.close();
     await pool.end();
     process.exit(0);
