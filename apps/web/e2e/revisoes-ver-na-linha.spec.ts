@@ -26,33 +26,28 @@ async function abrirComMuitas(page: Page, properties?: Record<string, string>, s
 const chaves = (quantas: number) =>
   Object.fromEntries(Array.from({ length: quantas }, (_, i) => [`opcao-servidor-${i + 1}`, `${i}`]));
 
-/** Deixa o Ver encostado no fim da tela, mesmo quando a linha dele é mais alta que ela. */
-async function verNaBeira(page: Page, n: number) {
-  await ver(page, n).evaluate((b) =>
-    window.scrollBy({ top: b.getBoundingClientRect().bottom - window.innerHeight + 2, behavior: "instant" }),
-  );
-  await expect(ver(page, n)).toBeInViewport({ ratio: 1 });
-}
-
 /** Número da revisão da linha logo acima da configuração aberta. */
 const linhaDeCima = (page: Page, n: number) =>
   titulo(page, n).evaluate(
     (el) => el.closest("tr")?.previousElementSibling?.querySelector("strong")?.textContent ?? "",
   );
 
-/** Deixa a linha encostada no fim da tela: sem rolar, a configuração abriria inteira abaixo dela. */
-async function naBeiraDeBaixo(page: Page, n: number) {
-  await linha(page, n).evaluate((tr) =>
-    window.scrollBy({ top: tr.getBoundingClientRect().bottom - window.innerHeight + 2, behavior: "instant" }),
+/**
+ * Deixa a linha encostada no fim da tela (sem rolar, a configuração abriria inteira abaixo dela) ou,
+ * com `alvo` = Ver, o Ver encostado no fim, mesmo quando a linha dele é mais alta que a tela.
+ */
+async function naBeiraDeBaixo(page: Page, n: number, alvo = linha(page, n)) {
+  await alvo.evaluate((el) =>
+    window.scrollBy({ top: el.getBoundingClientRect().bottom - window.innerHeight + 2, behavior: "instant" }),
   );
   await expect(ver(page, n)).toBeInViewport({ ratio: 1 });
 }
 
 /**
  * A linha clicada (com o Fechar) e o título da configuração inteiros na tela e abaixo da barra do topo.
- * Com `soFechar`, a linha é mais alta que a tela: confere só o Fechar dela.
+ * Linha mais alta que a tela: com `so` = "fechar", confere o Fechar e o título; com "titulo", só o título.
  */
-async function tituloAVista(page: Page, n: number, soFechar = false) {
+async function tituloAVista(page: Page, n: number, so?: "fechar" | "titulo") {
   await expect(titulo(page, n)).toBeVisible();
   // Com a configuração aberta, a linha dela também tem o texto "Revisão N"; a da revisão vem antes.
   const daRevisao = linha(page, n).first();
@@ -67,7 +62,7 @@ async function tituloAVista(page: Page, n: number, soFechar = false) {
   const barra = await page.getByRole("banner").boundingBox();
   const fimDaBarra = (barra?.y ?? 0) + (barra?.height ?? 0);
   const fechar = daRevisao.getByRole("button", { name: "Fechar", exact: true });
-  for (const alvo of [soFechar ? fechar : daRevisao, fechar, titulo(page, n)]) {
+  for (const alvo of [...(so === "titulo" ? [] : [so ? fechar : daRevisao, fechar]), titulo(page, n)]) {
     await expect(alvo).toBeInViewport({ ratio: 1 });
     expect((await alvo.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(fimDaBarra);
   }
@@ -79,6 +74,9 @@ test("Ver abre a configuração logo abaixo da linha, sem sair da tela, e Fechar
   await ver(page, 30).click();
   await tituloAVista(page, 30);
   await expect(page.getByRole("button", { name: "Voltar para esta" })).toBeInViewport({ ratio: 1 });
+  // A configuração para antes do fim da janela, com 16 px de respiro.
+  const c = await page.locator("#revisao-30").boundingBox();
+  expect((page.viewportSize()?.height ?? 0) - (c?.y ?? 0) - (c?.height ?? 0)).toBeCloseTo(16, 0);
   expect(await linhaDeCima(page, 30)).toBe("Revisão 30");
   await expect(
     page
@@ -132,21 +130,37 @@ test("a atualização automática não puxa a página de volta para a revisão a
   await expect(titulo(page, 10)).toBeAttached();
 });
 
-test("linha mais alta que a tela: Fechar e o título da configuração ficam à vista", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  // A API aceita até 200 chaves; com 80 nomes, o resumo da linha sozinho passa da altura do celular.
-  await abrirComMuitas(page, chaves(80), 20);
-  await verNaBeira(page, 20);
-  await ver(page, 20).click();
-  await tituloAVista(page, 20, true);
-  await fotos(page, "65-linha-mais-alta-que-a-tela");
+// A API aceita até 200 chaves, nomes de 100 letras e valores de 1000: o resumo da linha passa da tela.
+const longa = { [`a${"b".repeat(99)}`]: "V".repeat(1000) };
+for (const [w, h, chave, so, foto, nome] of [
+  [390, 844, chaves(80), "fechar", "65-linha-mais-alta-que-a-tela", "Fechar e o título ficam à vista"],
+  [844, 390, longa, "fechar", "65-nome-longo-deitado", "idem, com nome de 100 letras e valor de 1000"],
+  [844, 390, chaves(35), "titulo", "65-so-o-titulo", "Fechar longe do título: só o título vai para cima"],
+] as const)
+  test(`linha mais alta que a tela em ${w} × ${h}: ${nome}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await abrirComMuitas(page, chave, 20);
+    await naBeiraDeBaixo(page, 20, ver(page, 20));
+    await ver(page, 20).click();
+    await tituloAVista(page, 20, so);
+    await fotos(page, foto);
+  });
+
+test("em 761 px o botão da linha cabe inteiro na janela, fechado e aberto", async ({ page }) => {
+  await page.setViewportSize({ width: 761, height: 800 });
+  await abrirComMuitas(page);
+  for (const nome of ["Ver", "Fechar"]) {
+    if (nome === "Fechar") await ver(page, 40).click();
+    await page.evaluate(() => window.scrollTo({ left: 0, behavior: "instant" }));
+    await expect(linha(page, 40).first().getByRole("button", { name: nome })).toBeInViewport({ ratio: 1 });
+  }
 });
 
 test("trocar de uma revisão grande para outra mais abaixo deixa Fechar e o título à vista", async ({
   page,
 }) => {
   await abrirComMuitas(page, chaves(35), 30);
-  await verNaBeira(page, 30);
+  await naBeiraDeBaixo(page, 30, ver(page, 30));
   await ver(page, 30).click();
   await tituloAVista(page, 30);
   // A configuração grande fecha e a página encolhe acima da linha nova: ela não pode ir para trás da barra.

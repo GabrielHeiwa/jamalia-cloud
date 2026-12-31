@@ -59,12 +59,14 @@
 }
 
 /*
- * Ver e Fechar ocupam a mesma largura (o rótulo escondido reserva a de "Fechar"), e a coluna do botão
- * perde o respiro da esquerda: abrir não alarga a tabela, que já fica justa em telas de 761 a 850px.
+ * Ver e Fechar ocupam a mesma largura (o rótulo escondido reserva a de "Fechar"). A coluna do botão
+ * perde o respiro da esquerda e o botão usa 12px dos lados: abrir não alarga a tabela, justa de 761 a
+ * 850px, e o botão cabe inteiro na janela a partir de 761px.
  */
 .alternar.alternar {
   display: inline-grid;
   justify-items: center;
+  padding-inline: var(--space-3);
 }
 
 .alternar > span {
@@ -104,10 +106,6 @@
   grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: var(--space-3) var(--space-5);
   margin: 0;
-}
-
-.config > div {
-  min-width: 0;
 }
 
 .config dt {
